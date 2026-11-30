@@ -1,33 +1,41 @@
 module PipeLine
 
-open JamesonOption.JamesonOption
-open JamesonResult
-open JamesonResults
+open Railway
+open Diff
+open Errors
+open Invocation
 open Printer
 open PrinterType
-open Diff
 
-let Flow jamesonOptionR : Result<JamesonResult, list<JamesonFail.t>> =
-    match jamesonOptionR with
-    | Ok jamesonOption ->
-        printJamesonOption jamesonOption.verbose [ NoneChild ] jamesonOption
+/// Print what a successful run produced and classify it.
+let private report (output: RunOutput) : JamesonSuccess =
+    match output with
+    | Compared diffResultsList ->
+        diffResultsList
+        |> List.iter (fun diffResults -> DiffResults.files diffResults |> List.iter (printDiffFile true []))
 
-        if jamesonOption.help then
-            Ok <| Help.help ()
+        if diffResultsList |> List.exists DiffResults.hasDifference then
+            JamesonSuccess.DifferentKeys
         else
-            match Runner.run jamesonOption with
-            | Ok(Compared diffResultsList) ->
-                diffResultsList
-                |> List.iter (fun diffResults ->
-                    printDiffFile true [] diffResults.originFile
-                    diffResults.compareeFiles |> List.iter (printDiffFile true []))
+            JamesonSuccess.AllSame
+    | KeyList(file, keys) ->
+        printKeyList true [] file keys
+        JamesonSuccess.KeysListed
 
-                if diffResultsList |> List.exists DiffResults.hasDifference then
-                    Ok DIFFERENT_NON_STRICT
-                else
-                    Ok GOOD
-            | Ok(KeyList(file, keySet)) ->
-                printKeyList true [] file keySet
-                Ok GOOD
-            | Error jamesonResults -> Error jamesonResults
-    | Error jamesonResults -> Error jamesonResults
+let Flow (arguments: string array) : JamesonResult<JamesonSuccess> =
+    let invocation = ArgumentParser.parse arguments
+
+    match invocation with
+    | Error errors when List.contains JamesonError.NoArgument errors -> Help.help () |> ignore
+    | _ -> ()
+
+    result {
+        let! invocation = invocation
+        printInvocation invocation.options.verbose [ NoneChild ] invocation
+
+        match invocation.command with
+        | ShowHelp -> return Help.help ()
+        | Run command ->
+            let! output = Runner.run invocation.options command
+            return report output
+    }

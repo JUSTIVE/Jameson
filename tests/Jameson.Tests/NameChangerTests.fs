@@ -1,6 +1,6 @@
 module NameChangerTests
 
-open JamesonOption
+open Invocation
 open Expecto
 open NameChanger
 

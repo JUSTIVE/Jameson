@@ -1,67 +1,54 @@
 module TargetRunner
 
-open JsonLoader
-open JsonParser
-open JamesonOption
+open Railway
 open FileType
-open JamesonResult
-open JamesonResults
-open Compare
 open Diff
-open State
+open Errors
+open Invocation
 
-let readKeySet (file: FileArgument) : Result<FileKeySet, JamesonFail.t> =
-    readJSONFile file.path
-    |> Result.map parse
-    |> Result.mapError JamesonFail.Default
+let loadKeys (file: JsonFile) : JamesonResult<FileKeySet> =
+    JsonLoader.load file |> Result.map JsonParser.parse |> Result.mapErrorToList
 
-/// Failures for keys of `file` that don't follow the `-c` convention (none when no convention is requested).
-let conventionFails (option: JamesonOption.t) (file: FileArgument) (keySet: FileKeySet) : JamesonFail.t list =
-    match option.checkConvention with
-    | NoConvention -> []
-    | convention ->
-        match NameChanger.conventionViolations convention keySet with
-        | [] -> []
+/// Fails with every key of `file` that doesn't follow the `-c` convention (succeeds when none is requested).
+let requireConvention
+    (convention: CheckConventionType option)
+    (file: JsonFile)
+    (keys: FileKeySet)
+    : JamesonResult<unit> =
+    match convention with
+    | None -> Ok()
+    | Some convention ->
+        match NameChanger.conventionViolations convention keys with
+        | [] -> Ok()
         | paths ->
-            [
-                JamesonFail.Default(CONVENTION_VIOLATION (NameChanger.conventionName convention) file.filename paths)
-            ]
+            Error
+                [
+                    JamesonError.ConventionViolation(NameChanger.conventionName convention, file.Name, paths)
+                ]
 
-let private strictFails (diffResults: DiffResults.t) : JamesonFail.t list =
-    diffResults.originFile :: diffResults.compareeFiles
-    |> List.filter isDifferent
-    |> List.map (fun diffFile -> JamesonFail.make NOT_SAME (Some diffFile))
+/// In strict mode, every differing file is a failure.
+let private requireSame (strict: bool) (diffResults: DiffResults.t) : JamesonResult<unit> =
+    if strict then
+        DiffResults.files diffResults
+        |> List.filter isDifferent
+        |> List.map JamesonError.NotSame
+        |> Result.ofErrors
+    else
+        Ok()
 
-/// Compare `source` with `target`. Key differences only fail when `--s` (strict) is set.
-let compareFiles
-    (option: JamesonOption.t)
-    (source: FileArgument)
-    (target: FileArgument)
-    : Result<DiffResults.t, JamesonFail.t list> =
-    match readKeySet source, readKeySet target with
-    | Ok sourceKeys, Ok targetKeys ->
-        let originResult =
-            compare (source, OriginFile, sourceKeys) (target, CompareeFile, targetKeys)
+let compareFiles (options: RunOptions) (source: JsonFile) (target: JsonFile) : JamesonResult<DiffResults.t> =
+    result {
+        let! sourceKeys = loadKeys source
+        and! targetKeys = loadKeys target
+        let diffResults = Compare.compare (source, sourceKeys) (target, targetKeys)
 
-        let compareeResult =
-            compare (target, CompareeFile, targetKeys) (source, OriginFile, sourceKeys)
+        let! () = requireSame options.strict diffResults
+        and! () = requireConvention options.convention source sourceKeys
+        and! () = requireConvention options.convention target targetKeys
 
-        HandleResultTuple (originResult, compareeResult) (fun originFile compareeFile ->
-            let diffResults = DiffResults.make originFile [ compareeFile ]
+        return diffResults
+    }
 
-            let fails =
-                (if option.strict then strictFails diffResults else [])
-                @ conventionFails option source sourceKeys
-                @ conventionFails option target targetKeys
-
-            if List.isEmpty fails then Ok diffResults else Error fails)
-    | sourceResult, targetResult ->
-        [ sourceResult; targetResult ]
-        |> List.choose (function
-            | Error e -> Some e
-            | Ok _ -> None)
-        |> Error
-
-let run jamesonOption (targetRunnerOption: TargetRunnerOption) : Result<RunOutput, JamesonFail.t list> =
-    compareFiles jamesonOption targetRunnerOption.source targetRunnerOption.target
+let run (options: RunOptions) (source: JsonFile) (target: JsonFile) : JamesonResult<RunOutput> =
+    compareFiles options source target
     |> Result.map (fun diffResults -> Compared [ diffResults ])

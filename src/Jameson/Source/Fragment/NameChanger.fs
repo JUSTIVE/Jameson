@@ -1,12 +1,11 @@
 module NameChanger
 
 open System
-open JamesonOption
+open Invocation
 open FileType
 
 let conventionName (convention: CheckConventionType) : string =
     match convention with
-    | NoConvention -> "No Convention"
     | SimpleConventionType LowerCase -> "Lower Case"
     | SimpleConventionType UpperCase -> "Upper Case"
     | HeadCharConventionType CamelCase -> "Camel Case"
@@ -49,7 +48,6 @@ let setNameConvention namingConventionType (value: string) : string =
         | ComplexConventionType.SnakeCase -> String.Join("", Seq.mapi capitalToSnake value)
 
     match namingConventionType with
-    | NoConvention -> value
     | SimpleConventionType convention -> simpleConvention convention value
     | HeadCharConventionType convention -> headCharConvention convention value
     | ComplexConventionType convention -> complexConvention convention value
@@ -57,12 +55,6 @@ let setNameConvention namingConventionType (value: string) : string =
 let pathConvention targetNamingConvention (path: string) : string =
     (":", path.Split(":") |> Seq.map (setNameConvention targetNamingConvention))
     |> String.Join
-
-let pseudoJsonConvention targetNamingConvention (pseudoJson: PseudoJson.t) =
-    PseudoJson.make (pseudoJson.segments |> List.map (setNameConvention targetNamingConvention)) pseudoJson.value
-
-let FileKeySetConvention targetnamingConvention (fileKeySet: FileKeySet) =
-    Set.map (pseudoJsonConvention targetnamingConvention) fileKeySet
 
 /// Paths of every key in `fileKeySet` that would change when converted to `convention`.
 let conventionViolations (convention: CheckConventionType) (fileKeySet: FileKeySet) : string list =
@@ -74,6 +66,3 @@ let conventionViolations (convention: CheckConventionType) (fileKeySet: FileKeyS
     |> Seq.distinct
     |> Seq.sort
     |> List.ofSeq
-
-let run (targetNamingConvention: CheckConventionType) ((fileArgument, fileType, fileKeySet): FileData) : FileData =
-    (fileArgument, fileType, FileKeySetConvention targetNamingConvention fileKeySet)

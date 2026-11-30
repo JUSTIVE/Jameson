@@ -1,33 +1,15 @@
 module GeneralRunner
 
-open JamesonResult
-open JamesonResults
-open JamesonOption
+open Railway
+open FileType
 open Diff
+open Errors
+open Invocation
 
-/// Compare the source with every neighbouring json file (`-g`).
-let run jamesonOption (generalRunnerOption: GeneralRunnerOption) : Result<RunOutput, JamesonFail.t list> =
-    match generalRunnerOption.targetList with
-    | [] -> Error [ JamesonFail.Default(NO_COMPARE_TARGET generalRunnerOption.source.path) ]
-    | targets ->
-        let results =
-            targets
-            |> List.map (TargetRunner.compareFiles jamesonOption generalRunnerOption.source)
-
-        let fails =
-            results
-            |> List.collect (function
-                | Error fails -> fails
-                | Ok _ -> [])
-            // The source's own convention violations show up once per target.
-            |> List.distinct
-
-        match fails with
-        | [] ->
-            results
-            |> List.choose (function
-                | Ok diffResults -> Some diffResults
-                | Error _ -> None)
-            |> Compared
-            |> Ok
-        | fails -> Error fails
+/// Compare the source with every neighbouring json file (`-g`), reporting the failures of all of them.
+let run (options: RunOptions) (source: JsonFile) (targets: NonEmptyList<JsonFile>) : JamesonResult<RunOutput> =
+    NonEmptyList.toList targets
+    |> Result.traverse (TargetRunner.compareFiles options source)
+    // The source's own failures (e.g. convention violations) show up once per target.
+    |> Result.mapError List.distinct
+    |> Result.map Compared

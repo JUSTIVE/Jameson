@@ -1,186 +1,124 @@
+/// Turns raw command line arguments into an `Invocation` in two parsing stages:
+/// 1. syntax: tokens -> `RawArguments` (strings, flags)
+/// 2. semantics: paths -> proven `JsonFile`s, runner -> `Command`
+/// Each stage returns every problem it can find as `JamesonError` values.
 module ArgumentParser
 
-open System
-open JamesonOption
-open JamesonResult
-open JamesonResults
+open Railway
 open FileType
-open System.IO
+open Errors
+open Invocation
 
-let private JSON_PATTERN = "*.json"
+type private RunnerSpec =
+    | TargetSpec of source: string * target: string
+    | GeneralSpec of source: string
+    | ShowSpec of source: string
 
-type MassageTarget =
-    | FileT
-    | DirectoryT
-
-type MassageResult =
-    | FileR of FileArgument
-    | DirectoryR of list<FileArgument>
-
-let rec parse_ state argument =
-    let subParser x =
-        match x with
-        | "-g" -> Some parseGeneralRunnerOption
-        | "-t" -> Some parseTargetRunnerOption
-        | "-w" -> Some parseShowRunnerOption
-        | "-c" -> Some parseCheckConvention
-        | "--v" -> Some parseVerboseOption
-        | "--s" -> Some parseStrictOption
-        | "--h" -> Some parseHelpOption
-        | "--f" -> Some parseAutoFillOption
-        | _ -> None
-
-    match argument with
-    | h :: t ->
-        subParser h
-        |> Option.map (fun func -> func state t |> Result.bind (fun (option, restArg) -> parse_ option restArg))
-        |> Option.defaultWith (fun () -> Error [ JamesonFail.Default(INVALID_ARGUMENT h) ])
-    | _ -> Ok state
-
-and pathToFileArgument path =
+type private RawArguments =
     {
-        filename = IO.FileInfo(path).Name
-        path = FileInfo(path).FullName
+        runner: RunnerSpec option
+        help: bool
+        options: RunOptions
     }
 
-and massagePath massageTarget (path: string) : Result<MassageResult, JamesonFail.t> =
-    let jsonFilesIn (directory: DirectoryInfo) =
-        directory.GetFiles(JSON_PATTERN)
-        |> Array.toList
-        |> List.sortBy (fun file -> file.FullName)
-        |> List.map (fun file -> pathToFileArgument file.FullName)
+let private emptyArguments =
+    {
+        runner = None
+        help = false
+        options =
+            {
+                strict = false
+                verbose = false
+                convention = None
+            }
+    }
 
-    if File.Exists path then
-        let file = pathToFileArgument path
+let parseConvention (value: string) : Result<CheckConventionType, JamesonError> =
+    match value.ToLowerInvariant() with
+    | "camel" -> Ok(HeadCharConventionType CamelCase)
+    | "pascal" -> Ok(HeadCharConventionType PascalCase)
+    | "upper" -> Ok(SimpleConventionType UpperCase)
+    | "lower" -> Ok(SimpleConventionType LowerCase)
+    | "snake" -> Ok(ComplexConventionType SnakeCase)
+    | _ -> Error(JamesonError.InvalidCheckConventionType value)
 
-        match massageTarget with
-        | FileT -> Ok(FileR file)
-        | DirectoryT ->
-            match IO.Directory.GetParent(file.path) with
-            | null -> Ok(DirectoryR [])
-            | parent ->
-                jsonFilesIn parent
-                |> List.filter (fun x -> x.path <> file.path)
-                |> DirectoryR
-                |> Ok
-    elif Directory.Exists path then
-        match massageTarget with
-        | FileT -> Error <| JamesonFail.Default(INVALID_PATH_TYPE path)
-        | DirectoryT -> Ok(DirectoryR(jsonFilesIn (DirectoryInfo path)))
-    else
-        Error <| JamesonFail.Default(FILE_NOT_FOUND path)
+let rec private tokenize (raw: RawArguments) (args: string list) : JamesonResult<RawArguments> =
+    let withRunner spec rest =
+        match raw.runner with
+        | Some _ -> Error [ JamesonError.MultipleCommands ]
+        | None -> tokenize { raw with runner = Some spec } rest
 
-and parseCheckConvention state argument =
-    match argument with
-    | g :: t ->
-        let OkValue x =
-            Ok(JamesonOption.setCheckConventionLens x state, t)
+    let withOptions update rest =
+        tokenize
+            { raw with
+                options = update raw.options
+            }
+            rest
 
-        match g.ToLower() with
-        | "camel" -> OkValue(HeadCharConventionType CamelCase)
-        | "pascal" -> OkValue(HeadCharConventionType PascalCase)
-        | "upper" -> OkValue(SimpleConventionType UpperCase)
-        | "lower" -> OkValue(SimpleConventionType LowerCase)
-        | "snake" -> OkValue(ComplexConventionType SnakeCase)
-        | _ -> Error [ JamesonFail.Default(INVALID_CHECK_CONVENTION_TYPE g) ]
-    | _ -> Error [ JamesonFail.Default MISSING_CHECK_CONVENTION_TYPE ]
+    match args with
+    | [] -> Ok raw
+    | "-t" :: source :: target :: rest -> withRunner (TargetSpec(source, target)) rest
+    | "-g" :: source :: rest -> withRunner (GeneralSpec source) rest
+    | "-w" :: source :: rest -> withRunner (ShowSpec source) rest
+    | ("-t" | "-g" | "-w") :: _ -> Error [ JamesonError.InsufficientPathArgument ]
+    | [ "-c" ] -> Error [ JamesonError.MissingCheckConventionType ]
+    | "-c" :: value :: rest ->
+        parseConvention value
+        |> Result.mapErrorToList
+        |> Result.bind (fun convention -> withOptions (fun o -> { o with convention = Some convention }) rest)
+    | "--s" :: rest -> withOptions (fun o -> { o with strict = true }) rest
+    | "--v" :: rest -> withOptions (fun o -> { o with verbose = true }) rest
+    | "--h" :: rest -> tokenize { raw with help = true } rest
+    | ("-o" | "--f") as feature :: _ -> Error [ JamesonError.NotImplemented feature ]
+    | unknown :: _ -> Error [ JamesonError.InvalidArgument unknown ]
 
-and parseShowRunnerOption state argument =
-    match argument with
-    | g :: t ->
-        let sourcePathResolveResult = massagePath FileT g
+let private parseFile (path: string) : JamesonResult<JsonFile> =
+    JsonFile.parse path
+    |> Result.mapError (JamesonError.ofPathProblem path)
+    |> Result.mapErrorToList
 
-        match sourcePathResolveResult with
-        | Ok(FileR sourceFileArgument) ->
-            let newOption =
-                state
-                |> JamesonOption.setRunnerTypeLens (ShowRunnerOption { source = sourceFileArgument })
+let private parseNeighbours (source: JsonFile) (path: string) : JamesonResult<NonEmptyList<JsonFile>> =
+    JsonFile.neighbours source
+    |> Result.mapError (JamesonError.ofPathProblem path)
+    |> Result.mapErrorToList
+    |> Result.bind (fun neighbours ->
+        match NonEmptyList.ofList neighbours with
+        | Some targets -> Ok targets
+        | None -> Error [ JamesonError.NoCompareTarget path ])
 
-            Ok(newOption, t)
-        | Ok _ -> Error [ JamesonFail.Default(INVALID_PATH_TYPE g) ]
-        | Error e -> Error [ e ]
-    | _ -> Error [ JamesonFail.Default INSUFFICIENT_PATH_ARGUMENT ]
+let private parseRunCommand (spec: RunnerSpec) : JamesonResult<RunCommand> =
+    match spec with
+    | TargetSpec(sourcePath, targetPath) ->
+        result {
+            let! source = parseFile sourcePath
+            and! target = parseFile targetPath
+            return CompareFiles(source, target)
+        }
+    | GeneralSpec sourcePath ->
+        result {
+            let! source = parseFile sourcePath
+            let! targets = parseNeighbours source sourcePath
+            return CompareNeighbours(source, targets)
+        }
+    | ShowSpec sourcePath -> parseFile sourcePath |> Result.map ListKeys
 
-and parseGeneralRunnerOption
-    (state: JamesonOption.t)
-    (argument: list<string>)
-    : Result<JamesonOption.t * list<string>, list<JamesonFail.t>> =
-    match argument with
-    | g :: t ->
-        let sourcePathResolveResult = massagePath FileT g
-        let targetPathResolveResult = massagePath DirectoryT g
+let private parseCommand (raw: RawArguments) : JamesonResult<Command> =
+    match raw.help, raw.runner with
+    | true, _ -> Ok ShowHelp
+    | false, Some spec -> parseRunCommand spec |> Result.map Run
+    | false, None -> Error [ JamesonError.MissingCommand ]
 
-        match (sourcePathResolveResult, targetPathResolveResult) with
-        | Ok(FileR _), Ok(DirectoryR []) -> Error [ JamesonFail.Default(NO_COMPARE_TARGET g) ]
-        | Ok(FileR(sourceFileArgument)), Ok(DirectoryR(neighbourFiles)) ->
-            Ok(
-                (JamesonOption.setRunnerTypeLens
-                    (GeneralRunnerOption
-                        {
-                            source = sourceFileArgument
-                            targetList = neighbourFiles
-                        })
-                    state),
-                t
-            )
-        | Ok _, Ok _ -> Error [ JamesonFail.Default(INVALID_PATH_TYPE g) ]
-        // Both results describe the same path, so report its error only once.
-        | Error e1, _
-        | _, Error e1 -> Error [ e1 ]
-    | _ -> Error [ JamesonFail.Default INSUFFICIENT_PATH_ARGUMENT ]
+let parse (arguments: string array) : JamesonResult<Invocation> =
+    match List.ofArray arguments with
+    | [] -> Error [ JamesonError.NoArgument ]
+    | args ->
+        result {
+            let! raw = tokenize emptyArguments args
+            let! command = parseCommand raw
 
-and parseTargetRunnerOption
-    (state: JamesonOption.t)
-    (argument: list<string>)
-    : Result<JamesonOption.t * list<string>, list<JamesonFail.t>> =
-    match argument with
-    | t1 :: t ->
-        match t with
-        | t2 :: t_ ->
-            let sourcePathResolveResult = massagePath FileT t1
-            let targetPathResolveResult = massagePath FileT t2
-
-            match (sourcePathResolveResult, targetPathResolveResult) with
-            | Ok(FileR(sourcePath)), Ok(FileR(targetPath)) ->
-                Ok(
-                    JamesonOption.setRunnerTypeLens
-                        (TargetRunnerOption(
-                            {
-                                source = sourcePath
-                                target = targetPath
-                            }
-                        ))
-                        state,
-                    t_
-                )
-            | Ok(FileR(_)), Ok(DirectoryR(_)) -> Error [ JamesonFail.Default(INVALID_PATH_TYPE t2) ]
-            | Ok(DirectoryR(_)), Ok(FileR(_)) -> Error [ JamesonFail.Default(INVALID_PATH_TYPE t1) ]
-            | Ok(DirectoryR(_)), Ok(DirectoryR(_)) ->
-                Error
-                    [
-                        JamesonFail.Default(INVALID_PATH_TYPE t1)
-                        JamesonFail.Default(INVALID_PATH_TYPE t2)
-                    ]
-            | Ok(_), Error(e1) -> Error [ e1 ]
-            | Error(e1), Ok(_) -> Error [ e1 ]
-            | Error(e1), Error(e2) -> Error [ e1; e2 ]
-        | _ -> Error [ JamesonFail.Default INSUFFICIENT_PATH_ARGUMENT ]
-    | _ -> Error [ JamesonFail.Default INSUFFICIENT_PATH_ARGUMENT ]
-
-and parseBooleanOption state argument key =
-    Ok(JamesonOption.setBoolFlag key state, argument)
-
-and parseStrictOption state argument =
-    parseBooleanOption state argument "strict"
-
-and parseVerboseOption state argument =
-    parseBooleanOption state argument "verbose"
-
-and parseHelpOption state argument =
-    parseBooleanOption state argument "help"
-
-and parseAutoFillOption state argument =
-    parseBooleanOption state argument "autoFill"
-
-let parse arguments =
-    parse_ JamesonOptions.OptionDefault (Array.toList arguments)
+            return
+                {
+                    command = command
+                    options = raw.options
+                }
+        }

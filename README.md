@@ -50,6 +50,14 @@ dotnet fantomas src tests       # format code
 dotnet run --project src/Jameson -- -t example/Wrong/ko.json example/Wrong/en.json --s
 ```
 
+### Design
+
+Jameson follows **Railway Oriented Programming**, **parse, don't validate** and **errors as values**:
+
+- Every failure is a case of `JamesonError` (`src/Jameson/Source/Domain/JamesonError.fs`); exceptions are turned into values at the IO boundary (`JamesonError.tryIO`), and `main` only keeps a last-resort `Unexpected` guard.
+- The command line is *parsed* into an `Invocation` (`ArgumentParser.fs`): files become `JsonFile` values that can only be created by a parser that proved the file exists, and `-g` targets are a `NonEmptyList`.
+- Steps are chained with the `result { }` builder (`Railway.fs`): `let!` stops at the first failure, `and!` runs independent steps and reports all of their failures together.
+
 | Path | Description |
 |---|---|
 | `src/Jameson` | CLI application |

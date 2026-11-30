@@ -8,6 +8,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="TestFiles.fs" />
+    <Compile Include="RailwayTests.fs" />
     <Compile Include="ArgumentParserTests.fs" />
     <Compile Include="NameChangerTests.fs" />
     <Compile Include="JsonParserTests.fs" />

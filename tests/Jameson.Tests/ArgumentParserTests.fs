@@ -1,91 +1,125 @@
 module ArgumentParserTests
 
 open Expecto
+open Railway
+open Errors
+open Invocation
 open ArgumentParser
-open JamesonOption
-open JamesonResults
-open JamesonResult
+open TestFiles
 
-let private defaultOption: JamesonOption.t =
+let private defaultOptions: RunOptions =
     {
-        runnerType = NoRunner
-        writeToFile = None
         strict = false
         verbose = false
-        help = false
-        autoFill = false
-        checkConvention = NoConvention
+        convention = None
     }
+
+let private compareGood =
+    [| "-t"; examplePath "Good" "ko"; examplePath "Good" "en" |]
+
+let private compareGoodCommand =
+    Run(CompareFiles(exampleFile "Good" "ko", exampleFile "Good" "en"))
 
 let private parsesTo name (args: string array) expected =
     test name { Expect.equal (parse args) expected name }
+
+let private optionsOf (args: string array) =
+    parse (Array.append compareGood args)
+    |> Result.map (fun invocation -> invocation.options)
 
 [<Tests>]
 let tests =
     testList
         "ArgumentParser"
         [
-            parsesTo "Test_Parse_None" [||] (Ok defaultOption)
-            parsesTo "Test_Parse_Strict" [| "--s" |] (Ok { defaultOption with strict = true })
-            parsesTo "Test_Parse_Verbose" [| "--v" |] (Ok { defaultOption with verbose = true })
-            parsesTo "Test_Parse_Help" [| "--h" |] (Ok { defaultOption with help = true })
-            parsesTo "Test_Parse_AutoFill" [| "--f" |] (Ok { defaultOption with autoFill = true })
+            parsesTo "no argument" [||] (Error [ JamesonError.NoArgument ])
+            parsesTo "flags without a command" [| "--s" |] (Error [ JamesonError.MissingCommand ])
             parsesTo
-                "Test_Parse_CheckConvention_Camel"
-                [| "-c"; "camel" |]
+                "help needs no command"
+                [| "--h"; "--s" |]
                 (Ok
-                    { defaultOption with
-                        checkConvention = HeadCharConventionType CamelCase
+                    {
+                        command = ShowHelp
+                        options = { defaultOptions with strict = true }
                     })
             parsesTo
-                "Test_Parse_CheckConvention_Pascal"
-                [| "-c"; "pascal" |]
+                "compare two files"
+                compareGood
                 (Ok
-                    { defaultOption with
-                        checkConvention = HeadCharConventionType PascalCase
+                    {
+                        command = compareGoodCommand
+                        options = defaultOptions
                     })
-            parsesTo
-                "Test_Parse_CheckConvention_Upper"
-                [| "-c"; "upper" |]
-                (Ok
-                    { defaultOption with
-                        checkConvention = SimpleConventionType UpperCase
-                    })
-            parsesTo
-                "Test_Parse_CheckConvention_Lower"
-                [| "-c"; "lower" |]
-                (Ok
-                    { defaultOption with
-                        checkConvention = SimpleConventionType LowerCase
-                    })
-            parsesTo
-                "Test_Parse_CheckConvention_Snake"
-                [| "-c"; "snake" |]
-                (Ok
-                    { defaultOption with
-                        checkConvention = ComplexConventionType SnakeCase
-                    })
-            parsesTo
-                "Test_Parse_CheckConvention_insufficient_argument"
-                [| "-c" |]
-                (Error [ JamesonFail.Default MISSING_CHECK_CONVENTION_TYPE ])
-            parsesTo
-                "Test_Parse_CheckConvention_invalid_argument"
-                [| "-c"; "" |]
-                (Error [ JamesonFail.Default(INVALID_CHECK_CONVENTION_TYPE "") ])
-            test "Test_Parse_MissingFile" {
-                match parse [| "-t"; "does-not-exist.json"; "also-missing.json" |] with
-                | Error fails ->
-                    Expect.equal
-                        (fails |> List.map (fun f -> f.result))
-                        [ FILE_NOT_FOUND "does-not-exist.json"; FILE_NOT_FOUND "also-missing.json" ]
-                        "both missing files are reported"
-                | Ok _ -> failtest "missing files must not parse"
+
+            test "boolean flags" {
+                Expect.equal (optionsOf [| "--s" |]) (Ok { defaultOptions with strict = true }) "--s"
+                Expect.equal (optionsOf [| "--v" |]) (Ok { defaultOptions with verbose = true }) "--v"
             }
-            test "Test_Parse_General_MissingFile_ReportedOnce" {
-                Expect.equal
-                    (parse [| "-g"; "does-not-exist.json" |])
-                    (Error [ JamesonFail.Default(FILE_NOT_FOUND "does-not-exist.json") ])
-                    "a single error for a single path"
+
+            test "check conventions" {
+                for value, convention in
+                    [
+                        "camel", HeadCharConventionType CamelCase
+                        "Pascal", HeadCharConventionType PascalCase
+                        "upper", SimpleConventionType UpperCase
+                        "lower", SimpleConventionType LowerCase
+                        "snake", ComplexConventionType SnakeCase
+                    ] do
+                    Expect.equal
+                        (optionsOf [| "-c"; value |])
+                        (Ok
+                            { defaultOptions with
+                                convention = Some convention
+                            })
+                        value
+            }
+
+            parsesTo "missing convention" [| "-c" |] (Error [ JamesonError.MissingCheckConventionType ])
+            parsesTo "invalid convention" [| "-c"; "" |] (Error [ JamesonError.InvalidCheckConventionType "" ])
+            parsesTo "unknown option" [| "-x" |] (Error [ JamesonError.InvalidArgument "-x" ])
+            parsesTo "insufficient paths" [| "-t"; "a.json" |] (Error [ JamesonError.InsufficientPathArgument ])
+            parsesTo "not implemented -o" [| "-o"; "out" |] (Error [ JamesonError.NotImplemented "-o" ])
+            parsesTo "not implemented --f" [| "--f" |] (Error [ JamesonError.NotImplemented "--f" ])
+
+            parsesTo
+                "two commands"
+                (Array.append compareGood [| "-w"; examplePath "Good" "en" |])
+                (Error [ JamesonError.MultipleCommands ])
+
+            parsesTo
+                "every missing file is reported (applicative)"
+                [| "-t"; "missing-a.json"; "missing-b.json" |]
+                (Error
+                    [
+                        JamesonError.FileNotFound "missing-a.json"
+                        JamesonError.FileNotFound "missing-b.json"
+                    ])
+
+            parsesTo
+                "a directory is not a file"
+                [| "-w"; exampleDir |]
+                (Error [ JamesonError.InvalidPathType exampleDir ])
+
+            parsesTo
+                "-g finds the neighbouring json files"
+                [| "-g"; examplePath "Good" "en" |]
+                (Ok
+                    {
+                        command =
+                            Run(
+                                CompareNeighbours(
+                                    exampleFile "Good" "en",
+                                    {
+                                        Head = exampleFile "Good" "ko"
+                                        Tail = []
+                                    }
+                                )
+                            )
+                        options = defaultOptions
+                    })
+
+            test "-g without neighbours" {
+                withTempJson "{}" (fun path ->
+                    Expect.equal (parse [| "-g"; path |]) (Error [ JamesonError.NoCompareTarget path ]) "")
             }
         ]

@@ -1,9 +1,7 @@
 module Help
 
-open JamesonResult
-open JamesonResults
+open Errors
 open PrinterUtil
-open System
 
 let printUsage () =
     $"usage :
@@ -23,7 +21,7 @@ options :
         "
     |> printfn "%s"
 
-let help () : JamesonResult =
+let help () : JamesonSuccess =
     printLogo ()
     printUsage ()
-    GOOD
+    JamesonSuccess.HelpShown

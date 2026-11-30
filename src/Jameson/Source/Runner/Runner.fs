@@ -1,13 +1,11 @@
 module Runner
 
-open JamesonResult
-open JamesonResults
-open JamesonOption
 open Diff
+open Errors
+open Invocation
 
-let run (option: JamesonOption.t) : Result<RunOutput, list<JamesonFail.t>> =
-    match option.runnerType with
-    | TargetRunnerOption targetRunnerOption -> TargetRunner.run option targetRunnerOption
-    | GeneralRunnerOption generalRunnerOption -> GeneralRunner.run option generalRunnerOption
-    | ShowRunnerOption showRunnerOption -> ShowRunner.run option showRunnerOption
-    | NoRunner -> Error [ JamesonFail.make INVALID_RUNNER_TYPE None ]
+let run (options: RunOptions) (command: RunCommand) : JamesonResult<RunOutput> =
+    match command with
+    | CompareFiles(source, target) -> TargetRunner.run options source target
+    | CompareNeighbours(source, targets) -> GeneralRunner.run options source targets
+    | ListKeys source -> ShowRunner.run options source

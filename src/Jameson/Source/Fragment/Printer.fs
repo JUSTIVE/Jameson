@@ -1,187 +1,49 @@
 module Printer
 
+open System
+open Railway
 open FileType
-open JamesonResult
-open JamesonOption
+open Diff
+open Errors
+open Invocation
 open PrinterType
 open PrinterUtil
-open Diff
-open System
+
+let private mid = ColorableIndent(MidChild, ConsoleColor.White)
+let private last = ColorableIndent(LastChild, ConsoleColor.White)
 
 let printDiffLines show indent difflines =
     let printDiffLine indent diffline =
         match diffline with
-        | Changed changed ->
-            match changed with
-            | Added line -> print show indent ConsoleColor.Green true $"Added :\t\t{line.path}"
-            | Removed line -> print show indent ConsoleColor.Red true $"Removed :\t{line.path}"
-        | _ -> ()
+        | Changed(Added line) -> print show indent ConsoleColor.Green true $"Added :\t\t{line.path}"
+        | Changed(Removed line) -> print show indent ConsoleColor.Red true $"Removed :\t{line.path}"
+        | NotChanged _ -> ()
 
-    let innerPrint () =
-        difflines |> List.iter (printDiffLine indent)
+    (fun () -> difflines |> List.iter (printDiffLine indent)) |> showPrint show
 
-    innerPrint |> showPrint show
+let private printFileHeader show indent (file: JsonFile) =
+    print show indent ConsoleColor.White true $"Filename  : {file.Name}"
+    print show (last :: indent) ConsoleColor.DarkGray true $"Path  : {file.Path}"
 
 let printDiffFile show indent (diffFile: DiffFile) =
     let innerPrint () =
         match diffFile with
-        | Same filename ->
+        | Same file ->
             printType show indent $"DiffFile : Same"
-            print show indent ConsoleColor.White true $"Filename  : {filename.filename}"
-
-            print
-                show
-                (ColorableIndent(LastChild, ConsoleColor.White) :: indent)
-                ConsoleColor.DarkGray
-                true
-                $"Path  : {filename.path}"
-        | Different(filename, difflines) ->
+            printFileHeader show indent file
+        | Different(file, difflines) ->
             printType show indent $"DiffFile : Different"
-            print show indent ConsoleColor.White true $"Filename  : {filename.filename}"
-
-            print
-                show
-                (ColorableIndent(LastChild, ConsoleColor.White) :: indent)
-                ConsoleColor.DarkGray
-                true
-                $"Path  : {filename.path}"
-
+            printFileHeader show indent file
             printDiffLines show (EmptyChild :: indent) difflines
 
     innerPrint |> showPrint show
 
-let printJamesonResult show indent (jamesonResult: JamesonResult) : int =
-    let innerPrint () =
-        printEmptyLine ()
-        printType show indent "JamseonResult"
-
-        let messageColor =
-            match jamesonResult.errorCode = 0 with
-            | true -> ConsoleColor.DarkGreen
-            | false -> ConsoleColor.Red
-
-        printWithOptionName
-            show
-            (ColorableIndent(MidChild, ConsoleColor.White) :: indent)
-            messageColor
-            "message"
-            print
-            jamesonResult.message
-
-        printWithOptionName
-            show
-            (ColorableIndent(LastChild, ConsoleColor.White) :: indent)
-            ConsoleColor.Gray
-            "errorCode"
-            print
-            jamesonResult.errorCode
-
-    innerPrint |> showPrint show
-    jamesonResult.errorCode
-
-let printJamesonFail show indent (jamesonFail: JamesonFail.t) : int =
-    let innerPrint () =
-        printEmptyLine ()
-        printType show indent "JamseonFail"
-
-        let messageColor =
-            match jamesonFail.result.errorCode = 0 with
-            | true -> ConsoleColor.DarkGreen
-            | false -> ConsoleColor.Red
-
-        printWithOptionName
-            show
-            (ColorableIndent(MidChild, ConsoleColor.White) :: indent)
-            messageColor
-            "message"
-            print
-            jamesonFail.result.message
-
-        printWithOptionName
-            show
-            (ColorableIndent(LastChild, ConsoleColor.White) :: indent)
-            ConsoleColor.Gray
-            "errorCode"
-            print
-            jamesonFail.result.errorCode
-
-        match jamesonFail.reason with
-        | Some diffFile -> printDiffFile show (EmptyChild :: indent) diffFile
-        | None -> ignore ()
-
-    innerPrint |> showPrint show
-    jamesonFail.result.errorCode
-
-let printJamesonFails show indent (jamesonResults: list<JamesonFail.t>) : int =
-    jamesonResults
-    |> List.map (printJamesonFail show indent)
-    |> List.fold (fun x y -> if x > y then x else y) 0
-
-let printFileArgument indent (fileArgument: FileArgument) =
-    print true (ColorableIndent(MidChild, ConsoleColor.White) :: indent) ConsoleColor.Gray true fileArgument.filename
-    print true (ColorableIndent(LastChild, ConsoleColor.White) :: indent) ConsoleColor.Gray true fileArgument.path
-
-let printTargetRunnerOption show indent (targetRunnerOption: TargetRunnerOption) =
-    let innerPrint () =
-        print show (ColorableIndent(MidChild, ConsoleColor.White) :: indent) ConsoleColor.Gray true "source"
-        printFileArgument (ColorableIndent(MidChild, ConsoleColor.White) :: indent) targetRunnerOption.source
-        print show (ColorableIndent(LastChild, ConsoleColor.White) :: indent) ConsoleColor.Gray true "target"
-        printFileArgument (EmptyChild :: indent) targetRunnerOption.target
-
-    innerPrint |> showPrint show
-
-let printShowRunnerOption show indent showRunnerOption =
-    let innerPrint () =
-        print show (ColorableIndent(MidChild, ConsoleColor.White) :: indent) ConsoleColor.Gray true "source"
-        printFileArgument (ColorableIndent(MidChild, ConsoleColor.White) :: indent) showRunnerOption.source
-
-    innerPrint |> showPrint show
-
-let printRunnerType show indent consoleColor newline runnerType =
-    let innerPrint () =
-        match runnerType with
-        | TargetRunnerOption t ->
-            printType show indent $"RunnerType : TargetRunnerOption"
-            printTargetRunnerOption show (ColorableIndent(MidChild, ConsoleColor.White) :: indent) t
-        | GeneralRunnerOption g ->
-            printType show indent $"RunnerType : GeneralRunnerOption"
-            print show (ColorableIndent(MidChild, ConsoleColor.White) :: indent) ConsoleColor.Gray true "source"
-            printFileArgument (ColorableIndent(MidChild, ConsoleColor.White) :: indent) g.source
-
-            g.targetList
-            |> List.iter (fun target ->
-                print show (ColorableIndent(MidChild, ConsoleColor.White) :: indent) ConsoleColor.Gray true "target"
-                printFileArgument (ColorableIndent(MidChild, ConsoleColor.White) :: indent) target)
-        | ShowRunnerOption s ->
-            printType show indent $"RunnerType : ShowRunnerOption"
-            printShowRunnerOption show (ColorableIndent(MidChild, ConsoleColor.White) :: indent) s
-        | NoRunner -> print show indent ConsoleColor.White true "none"
-
-    innerPrint |> showPrint show
-
-let printOption show indent consoleColor newline option =
-    match option with
-    | Some x -> print show indent consoleColor newline x
-    | None -> print show indent ConsoleColor.DarkRed newline "None"
-
-let printCheckConvention show indent consoleColor newline (checkConvention: CheckConventionType) =
-    NameChanger.conventionName checkConvention
-    |> sprintf "checkConventionType : %s"
-    |> printType show indent
-
-let printKeyList show indent (file: FileArgument) (keySet: FileKeySet) =
+let printKeyList show indent (file: JsonFile) (keys: FileKeySet) =
     let innerPrint () =
         printType show indent "KeyList"
-        print show indent ConsoleColor.White true $"Filename  : {file.filename}"
+        printFileHeader show indent file
 
-        print
-            show
-            (ColorableIndent(LastChild, ConsoleColor.White) :: indent)
-            ConsoleColor.DarkGray
-            true
-            $"Path  : {file.path}"
-
-        keySet
+        keys
         |> Seq.map (fun pseudoJson -> pseudoJson.path)
         |> Seq.distinct
         |> Seq.sort
@@ -189,64 +51,76 @@ let printKeyList show indent (file: FileArgument) (keySet: FileKeySet) =
 
     innerPrint |> showPrint show
 
-let printJamesonOption show indent (jamesonOption: JamesonOption.t) =
+let private printOutcome show indent typeName (message: string) (errorCode: int) =
     let innerPrint () =
-        printType show indent "JamseonOption"
+        printEmptyLine ()
+        printType show indent typeName
 
-        printWithOptionName
-            show
-            (ColorableIndent(MidChild, ConsoleColor.White) :: indent)
-            ConsoleColor.White
-            "runnerType"
-            printRunnerType
-            jamesonOption.runnerType
+        let messageColor =
+            if errorCode = 0 then
+                ConsoleColor.DarkGreen
+            else
+                ConsoleColor.Red
 
-        printWithOptionName
-            show
-            (ColorableIndent(MidChild, ConsoleColor.White) :: indent)
-            ConsoleColor.White
-            "write to file"
-            printOption
-            jamesonOption.writeToFile
+        printWithOptionName show (mid :: indent) messageColor "message" print message
+        printWithOptionName show (last :: indent) ConsoleColor.Gray "errorCode" print errorCode
 
-        printWithOptionName
-            show
-            (ColorableIndent(MidChild, ConsoleColor.White) :: indent)
-            ConsoleColor.White
-            "strict"
-            printBool
-            jamesonOption.strict
+    innerPrint |> showPrint show
 
-        printWithOptionName
-            show
-            (ColorableIndent(MidChild, ConsoleColor.White) :: indent)
-            ConsoleColor.White
-            "verbose"
-            printBool
-            jamesonOption.verbose
+/// Print a success and return its exit code.
+let printJamesonResult show indent (success: JamesonSuccess) : int =
+    let errorCode = JamesonSuccess.errorCode success
+    printOutcome show indent "JamseonResult" (JamesonSuccess.message success) errorCode
+    errorCode
 
-        printWithOptionName
-            show
-            (ColorableIndent(MidChild, ConsoleColor.White) :: indent)
-            ConsoleColor.White
-            "help"
-            printBool
-            jamesonOption.help
+/// Print a failure (with the diff that explains it, if any) and return its exit code.
+let printJamesonFail show indent (error: JamesonError) : int =
+    let errorCode = JamesonError.errorCode error
+    printOutcome show indent "JamseonFail" (JamesonError.message error) errorCode
 
-        printWithOptionName
-            show
-            (ColorableIndent(MidChild, ConsoleColor.White) :: indent)
-            ConsoleColor.White
-            "autoFill"
-            printBool
-            jamesonOption.autoFill
+    match JamesonError.diff error with
+    | Some diffFile -> printDiffFile show (EmptyChild :: indent) diffFile
+    | None -> ()
 
-        printWithOptionName
-            show
-            (ColorableIndent(LastChild, ConsoleColor.White) :: indent)
-            ConsoleColor.White
-            "checkConvention"
-            printCheckConvention
-            jamesonOption.checkConvention
+    errorCode
+
+/// Print every failure and return the highest exit code.
+let printJamesonFails show indent (errors: JamesonError list) : int =
+    errors |> List.map (printJamesonFail show indent) |> List.fold max 0
+
+let private describeCommand (command: Command) : string list =
+    let describe (file: JsonFile) = $"{file.Name} ({file.Path})"
+
+    match command with
+    | ShowHelp -> [ "ShowHelp" ]
+    | Run(CompareFiles(source, target)) ->
+        [ "CompareFiles"; $"source : {describe source}"; $"target : {describe target}" ]
+    | Run(CompareNeighbours(source, targets)) ->
+        "CompareNeighbours"
+        :: $"source : {describe source}"
+        :: (NonEmptyList.toList targets
+            |> List.map (fun target -> $"target : {describe target}"))
+    | Run(ListKeys source) -> [ "ListKeys"; $"source : {describe source}" ]
+
+let printInvocation show indent (invocation: Invocation) =
+    let innerPrint () =
+        printType show indent "Invocation"
+
+        match describeCommand invocation.command with
+        | name :: details ->
+            printWithOptionName show (mid :: indent) ConsoleColor.White "command" print name
+
+            details
+            |> List.iter (fun detail -> print show (EmptyChild :: mid :: indent) ConsoleColor.Gray true detail)
+        | [] -> ()
+
+        let convention =
+            invocation.options.convention
+            |> Option.map NameChanger.conventionName
+            |> Option.defaultValue "None"
+
+        printWithOptionName show (mid :: indent) ConsoleColor.White "strict" printBool invocation.options.strict
+        printWithOptionName show (mid :: indent) ConsoleColor.White "verbose" printBool invocation.options.verbose
+        printWithOptionName show (last :: indent) ConsoleColor.White "checkConvention" print convention
 
     innerPrint |> showPrint show

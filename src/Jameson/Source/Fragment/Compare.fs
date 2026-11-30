@@ -1,38 +1,32 @@
 module Compare
 
-open FSharp.Core
 open Diff
 open FileType
-open JamesonResult
 
-let private compare_
-    (origin: FileKeySet)
-    (comparee: FileKeySet)
+let private diffAgainst
     (changedLine: PseudoJson.t -> ChangedLine)
-    (fileArgument: FileArgument)
+    (file: JsonFile, keys: FileKeySet)
+    (otherKeys: FileKeySet)
     : DiffFile =
-    let compareePathSetOnly = comparee |> Set.map (fun x -> x.path)
+    let otherPaths = otherKeys |> Set.map (fun x -> x.path)
 
-    let diffy (targetLine: PseudoJson.t) : DiffLine =
-        match Set.contains targetLine.path compareePathSetOnly with
-        | true -> NotChanged targetLine
-        | false -> changedLine targetLine |> Changed
+    let diffLines =
+        keys
+        |> Set.toList
+        |> List.map (fun line ->
+            if Set.contains line.path otherPaths then
+                NotChanged line
+            else
+                Changed(changedLine line))
 
-    let diffLines = origin |> Set.map diffy |> Set.toList
-
-    if diffLines |> List.exists (isChangedLine) then
-        Different(fileArgument, diffLines)
+    if diffLines |> List.exists isChangedLine then
+        Different(file, diffLines)
     else
-        Same fileArgument
+        Same file
 
-let compare
-    ((filename, filetype, filevalue): FileData)
-    ((filename2, filetype2, filevalue2): FileData)
-    : Result<DiffFile, JamesonFail.t> =
-    match (filetype, filetype2) with
-    | (OriginFile, CompareeFile) -> Ok <| compare_ filevalue filevalue2 Removed filename
-    // Keys present only in the comparee: report them under the comparee's own name.
-    | (CompareeFile, OriginFile) -> Ok <| compare_ filevalue filevalue2 Added filename
-    | _ ->
-        Error
-        <| JamesonFail.Default(JamesonResults.INVALID_COMPARE_TARGET filename.filename filename2.filename)
+/// Compare both ways: keys missing from the comparee are `Removed` from the origin,
+/// keys only the comparee has are `Added` and reported under the comparee's own name.
+let compare (origin: JsonFile * FileKeySet) (comparee: JsonFile * FileKeySet) : DiffResults.t =
+    let originDiff = diffAgainst Removed origin (snd comparee)
+    let compareeDiff = diffAgainst Added comparee (snd origin)
+    DiffResults.make originDiff [ compareeDiff ]

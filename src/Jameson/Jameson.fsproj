@@ -13,15 +13,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="Source/Domain/ResultsSummary.fs" />
-    <Compile Include="Source/Domain/State.fs" />
+    <Compile Include="Source/Domain/Railway.fs" />
     <Compile Include="Source/Domain/FileType/FileType.fs" />
     <Compile Include="Source/Domain/FileType/Diff.fs" />
     <Compile Include="Source/Domain/Utility/PrinterType.fs" />
-    <Compile Include="Source/Domain/JamesonResultType.fs" />
-    <Compile Include="Source/Domain/JamesonOption.fs" />
-    <Compile Include="Source/Resource/JamesonResults.fs" />
-    <Compile Include="Source/Resource/JamesonOptions.fs" />
+    <Compile Include="Source/Domain/JamesonError.fs" />
+    <Compile Include="Source/Domain/Invocation.fs" />
     <Compile Include="Source/Fragment/NameChanger.fs" />
     <Compile Include="Source/Fragment/PrinterUtil.fs" />
     <Compile Include="Source/Fragment/Printer.fs" />

@@ -16,8 +16,8 @@ let isChangedLine (x: DiffLine) : bool =
     | NotChanged _ -> false
 
 type DiffFile =
-    | Same of FileArgument
-    | Different of FileArgument * list<DiffLine>
+    | Same of JsonFile
+    | Different of JsonFile * list<DiffLine>
 
 let isDifferent (x: DiffFile) : bool =
     match x with
@@ -33,12 +33,13 @@ module DiffResults =
 
     let make x y : t = { originFile = x; compareeFiles = y }
 
-    let hasDifference (x: t) : bool =
-        x.originFile :: x.compareeFiles |> List.exists isDifferent
+    let files (x: t) : DiffFile list = x.originFile :: x.compareeFiles
+
+    let hasDifference (x: t) : bool = files x |> List.exists isDifferent
 
 /// What a runner produced on success.
 type RunOutput =
     /// One entry per compared source/target pair.
     | Compared of DiffResults.t list
     /// All keys of a single file (`-w`).
-    | KeyList of FileArgument * FileKeySet
+    | KeyList of JsonFile * FileKeySet
