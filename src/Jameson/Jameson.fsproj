@@ -24,7 +24,6 @@
     <Compile Include="Source/Fragment/Printer.fs" />
     <Compile Include="Source/Fragment/JsonLoader.fs" />
     <Compile Include="Source/Fragment/JsonWriter.fs" />
-    <Compile Include="Source/Fragment/JsonParser.fs" />
     <Compile Include="Source/Fragment/Compare.fs" />
     <Compile Include="Source/Fragment/ArgumentParser.fs" />
     <Compile Include="Source/Fragment/Help.fs" />
@@ -36,6 +35,10 @@
     <Compile Include="Source/Runner/Verdict.fs" />
     <Compile Include="Source/PipeLine/PipeLine.fs" />
     <Compile Include="Program.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.IO.Hashing" />
   </ItemGroup>
 
   <ItemGroup>

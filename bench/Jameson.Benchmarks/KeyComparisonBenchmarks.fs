@@ -9,6 +9,8 @@ open FileType
 [<GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByParams)>]
 type KeyComparison() =
     let mutable pair = Unchecked.defaultof<TestData.Pair>
+    let mutable sourceUtf8: byte array = [||]
+    let mutable targetUtf8: byte array = [||]
     let mutable files = Unchecked.defaultof<JsonFile * JsonFile>
     let mutable directory = ""
 
@@ -19,6 +21,8 @@ type KeyComparison() =
     [<GlobalSetup>]
     member this.Setup() =
         pair <- TestData.generate this.Keys
+        sourceUtf8 <- System.Text.Encoding.UTF8.GetBytes pair.Source
+        targetUtf8 <- System.Text.Encoding.UTF8.GetBytes pair.Target
         directory <- Directory.CreateTempSubdirectory("jameson-bench-").FullName
 
         let write name (text: string) =
@@ -36,8 +40,8 @@ type KeyComparison() =
 
         for name, actual in
             [
-                "Jameson", Competitors.jameson files pair.Source pair.Target
-                "System.Text.Json", Competitors.systemTextJson pair.Source pair.Target
+                "Jameson", Competitors.jameson files sourceUtf8 targetUtf8
+                "System.Text.Json", Competitors.systemTextJson sourceUtf8 targetUtf8
                 "FSharp.Data", Competitors.fsharpData pair.Source pair.Target
                 "Newtonsoft.Json", Competitors.newtonsoft pair.Source pair.Target
             ] do
@@ -55,14 +59,19 @@ type KeyComparison() =
 
     [<Benchmark(Baseline = true, Description = "Jameson")>]
     member _.Jameson() =
-        Competitors.jameson files pair.Source pair.Target
+        Competitors.jameson files sourceUtf8 targetUtf8
 
-    [<Benchmark(Description = "Jameson end-to-end (with file IO)")>]
+    [<Benchmark(Description = "Jameson end-to-end (file IO, parallel load)")>]
     member _.JamesonWithIO() = Competitors.jamesonWithIO files
 
-    [<Benchmark(Description = "System.Text.Json + HashSet")>]
+    [<Benchmark(Description = "System.Text.Json (UTF-8) + HashSet")>]
     member _.SystemTextJson() =
-        Competitors.systemTextJson pair.Source pair.Target
+        Competitors.systemTextJson sourceUtf8 targetUtf8
+
+    /// Lower bound: tokenising both documents once with Utf8JsonReader and doing nothing else.
+    [<Benchmark(Description = "Floor: Utf8JsonReader scan only")>]
+    member _.ReaderFloor() =
+        Competitors.readerScan sourceUtf8 + Competitors.readerScan targetUtf8
 
     [<Benchmark(Description = "FSharp.Data + HashSet")>]
     member _.FSharpData() =

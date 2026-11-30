@@ -1,6 +1,6 @@
 module Diff
 
-open System.Text.Json
+open System
 open FileType
 
 /// A key one side lacks: `Removed` from the origin, or `Added` by the comparee.
@@ -41,7 +41,8 @@ module DiffResults =
 type LoadedFile =
     {
         file: JsonFile
-        json: JsonElement
+        /// The raw UTF-8 document; `keys` points into it.
+        content: ReadOnlyMemory<byte>
         keys: KeySet
     }
 

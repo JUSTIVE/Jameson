@@ -75,7 +75,7 @@ Jameson follows **Railway Oriented Programming**, **parse, don't validate** and 
 
 `bench/Jameson.Benchmarks` compares Jameson with System.Text.Json, FSharp.Data and Newtonsoft.Json key-set
 implementations and with the JsonDiffPatch.Net / SystemTextJson.JsonDiffPatch diff libraries.
-At 100,000 keys Jameson takes 77 ms (it took 457 ms before the System.Text.Json/`KeySet` optimization).
+At 100,000 keys Jameson takes 15.6 ms (11.3 ms end to end with parallel loading), down from 457 ms originally, and is faster than every library it is compared with.
 See [bench/RESULTS.md](bench/RESULTS.md).
 
 ```bash

@@ -27,8 +27,9 @@ let withTempJson (content: string) (action: string -> unit) =
 
 /// Keys of a JSON text, parsed the way the app does.
 let keysOf (json: string) : KeySet =
-    use document = System.Text.Json.JsonDocument.Parse json
-    JsonParser.parse document.RootElement
+    match KeySet.parse (System.ReadOnlyMemory(System.Text.Encoding.UTF8.GetBytes json)) with
+    | Ok keys -> keys
+    | Error reason -> failtest reason
 
 let pathsOf (json: string) : Set<string> =
     keysOf json |> KeySet.sortedPaths |> Set.ofList

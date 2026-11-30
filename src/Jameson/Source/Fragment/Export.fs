@@ -81,7 +81,12 @@ let rec fill (mine: JsonNode | null) (theirs: JsonNode | null) : JsonNode | null
         )
     | _ -> clone mine
 
-let toNode (element: JsonElement) : JsonNode | null = JsonSerializer.SerializeToNode element
+let private documentOptions =
+    JsonDocumentOptions(AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip)
+
+/// Only `--f` needs a document tree, so it is built here on demand from the raw bytes.
+let toNode (loaded: LoadedFile) : JsonNode | null =
+    JsonNode.Parse(loaded.content.Span, System.Nullable(), documentOptions)
 
 /// For every file that is missing keys, its content filled from all the files it was compared with.
 let fillPlan (comparisons: Comparison list) : (LoadedFile * (JsonNode | null)) list =
@@ -94,7 +99,7 @@ let fillPlan (comparisons: Comparison list) : (LoadedFile * (JsonNode | null)) l
 
         mine,
         pairs
-        |> List.fold (fun json (_, theirs) -> fill json (toNode theirs.json)) (toNode mine.json))
+        |> List.fold (fun json (_, theirs) -> fill json (toNode theirs)) (toNode mine))
 
 let filledPath (file: JsonFile) : string =
     Path.Combine(file.Directory, $"{file.Stem}.filled.json")

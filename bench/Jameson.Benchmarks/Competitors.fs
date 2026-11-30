@@ -24,11 +24,13 @@ let private missing (mine: HashSet<string>) (theirs: HashSet<string>) =
 
 // ---------------------------------------------------------------- Jameson
 
-/// Jameson's own pipeline: System.Text.Json parse -> JsonParser.parse (KeySet) -> Compare.compare.
-let jameson (sourceFile: JsonFile, targetFile: JsonFile) (source: string) (target: string) : int * int =
-    let keysOf (text: string) =
-        use document = JsonDocument.Parse text
-        JsonParser.parse document.RootElement
+/// Jameson's own pipeline on in-memory UTF-8: KeySet.parse (one streaming pass, hashed paths) for both files,
+/// then Compare.compare. Sequential, like the other implementations.
+let jameson (sourceFile: JsonFile, targetFile: JsonFile) (source: byte array) (target: byte array) : int * int =
+    let keysOf (utf8: byte array) =
+        match KeySet.parse (System.ReadOnlyMemory utf8) with
+        | Ok keys -> keys
+        | Error reason -> failwith reason
 
     let diff = Compare.compare (sourceFile, keysOf source) (targetFile, keysOf target)
 
@@ -45,10 +47,21 @@ let jamesonWithIO (sourceFile: JsonFile, targetFile: JsonFile) : int =
     | Ok(Compared comparisons) -> comparisons.Length
     | other -> failwith $"unexpected: %A{other}"
 
+// ---------------------------------------------------------------- lower bound
+
+let readerScan (utf8: byte array) : int =
+    let mutable reader = Utf8JsonReader(System.ReadOnlySpan utf8)
+    let mutable tokens = 0
+
+    while reader.Read() do
+        tokens <- tokens + 1
+
+    tokens
+
 // ---------------------------------------------------------------- System.Text.Json
 
-let private stjKeys (text: string) : HashSet<string> =
-    use document = JsonDocument.Parse text
+let private stjKeys (utf8: byte array) : HashSet<string> =
+    use document = JsonDocument.Parse(System.ReadOnlyMemory utf8)
     let keys = HashSet<string>()
 
     let rec collect (path: string) (element: JsonElement) =
@@ -70,7 +83,7 @@ let private stjKeys (text: string) : HashSet<string> =
     collect "" document.RootElement
     keys
 
-let systemTextJson (source: string) (target: string) : int * int =
+let systemTextJson (source: byte array) (target: byte array) : int * int =
     let sourceKeys = stjKeys source
     let targetKeys = stjKeys target
     missing targetKeys sourceKeys, missing sourceKeys targetKeys

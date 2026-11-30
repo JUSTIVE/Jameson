@@ -54,10 +54,8 @@ let setNameConvention namingConventionType (value: string) : string =
 
 /// Paths of every key in `keys` with a segment that would change when converted to `convention`.
 let conventionViolations (convention: CheckConventionType) (keys: KeySet) : string list =
-    keys.Entries
-    |> Seq.filter (fun entry ->
+    KeySet.entries keys
+    |> List.filter (fun entry ->
         entry.reversedSegments
         |> List.exists (fun segment -> setNameConvention convention segment <> segment))
-    |> Seq.map (fun entry -> entry.path)
-    |> Seq.sortWith (fun a b -> String.CompareOrdinal(a, b))
-    |> List.ofSeq
+    |> List.map (fun entry -> entry.path)

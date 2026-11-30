@@ -15,6 +15,9 @@ let private diffAgainst
 /// Compare both ways: keys missing from the comparee are `Removed` from the origin,
 /// keys only the comparee has are `Added` and reported under the comparee's own name.
 let compare (origin: JsonFile * KeySet) (comparee: JsonFile * KeySet) : DiffResults.t =
+    // The two directions are independent and read-only, so they run side by side.
+    let compareeDiff =
+        System.Threading.Tasks.Task.Run(fun () -> diffAgainst Added comparee (snd origin))
+
     let originDiff = diffAgainst Removed origin (snd comparee)
-    let compareeDiff = diffAgainst Added comparee (snd origin)
-    DiffResults.make originDiff [ compareeDiff ]
+    DiffResults.make originDiff [ compareeDiff.Result ]
