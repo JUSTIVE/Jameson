@@ -36,6 +36,10 @@ type RunOptions =
         strict: bool
         verbose: bool
         convention: CheckConventionType option
+        /// `-o <dir>`: write one `<source>_vs_<target>.diff.json` per comparison.
+        output: OutputDirectory option
+        /// `--f`: write `<name>.filled.json` next to every file that is missing keys.
+        autoFill: bool
     }
 
 /// A fully parsed command line.

@@ -12,10 +12,20 @@ let private defaultOptions: RunOptions =
         strict = false
         verbose = false
         convention = None
+        output = None
+        autoFill = false
     }
 
-let private compareExample name options =
-    Runner.run options (CompareFiles(exampleFile name "ko", exampleFile name "en"))
+let private compareExample name =
+    Runner.run (CompareFiles(exampleFile name "ko", exampleFile name "en"))
+
+let private diffsOf output =
+    match output with
+    | Ok(Compared comparisons) -> comparisons |> List.map (fun c -> c.diff)
+    | other -> failtest $"unexpected result: %A{other}"
+
+let private judgeExample name options =
+    compareExample name |> Result.bind (Verdict.evaluate options)
 
 let private changedKeys (diffFile: DiffFile) =
     match diffFile with
@@ -34,15 +44,19 @@ let tests =
         [
             test "identical key sets are reported as same" {
                 for example in [ "Good"; "GoodNested" ] do
-                    match compareExample example defaultOptions with
-                    | Ok(Compared [ diffResults ]) ->
+                    match diffsOf (compareExample example) with
+                    | [ diffResults ] ->
                         Expect.isFalse (DiffResults.hasDifference diffResults) $"{example} should match"
-                    | other -> failtest $"unexpected result: %A{other}"
+                    | other -> failtest $"unexpected diffs: %A{other}"
+
+                    Expect.equal (judgeExample example defaultOptions) (Ok JamesonSuccess.AllSame) example
             }
 
             test "differences succeed without --s and each key is attributed to the file that has it" {
-                match compareExample "Wrong" defaultOptions with
-                | Ok(Compared [ diffResults ]) ->
+                Expect.equal (judgeExample "Wrong" defaultOptions) (Ok JamesonSuccess.DifferentKeys) "non-strict passes"
+
+                match diffsOf (compareExample "Wrong") with
+                | [ diffResults ] ->
                     Expect.equal
                         (DiffResults.files diffResults |> List.collect changedKeys |> Set.ofList)
                         (set
@@ -53,11 +67,11 @@ let tests =
                                 "en.json", ":nested:key2"
                             ])
                         "changed keys per file"
-                | other -> failtest $"unexpected result: %A{other}"
+                | other -> failtest $"unexpected diffs: %A{other}"
             }
 
             test "differences fail with --s" {
-                match compareExample "Wrong" { defaultOptions with strict = true } with
+                match judgeExample "Wrong" { defaultOptions with strict = true } with
                 | Error errors ->
                     Expect.hasLength errors 2 "both directions are reported"
 
@@ -77,7 +91,7 @@ let tests =
                         | Ok file -> file
                         | Error e -> failtest $"%A{e}"
 
-                    match Runner.run defaultOptions (CompareFiles(badFile, exampleFile "Good" "en")) with
+                    match Runner.run (CompareFiles(badFile, exampleFile "Good" "en")) with
                     | Error [ JamesonError.InvalidJson(path, _) ] -> Expect.equal path badFile.Path ""
                     | other -> failtest $"unexpected result: %A{other}")
             }
@@ -89,7 +103,7 @@ let tests =
                         convention = Some(ComplexConventionType SnakeCase)
                     }
 
-                match compareExample "Wrong" options with
+                match judgeExample "Wrong" options with
                 | Error errors ->
                     let violations =
                         errors
@@ -110,7 +124,7 @@ let tests =
                 | other -> failtest $"unexpected result: %A{other}"
 
                 Expect.isOk
-                    (compareExample
+                    (judgeExample
                         "Good"
                         { defaultOptions with
                             convention = Some(HeadCharConventionType CamelCase)
@@ -125,19 +139,19 @@ let tests =
                         Tail = []
                     }
 
-                match Runner.run defaultOptions (CompareNeighbours(exampleFile "Good" "en", targets)) with
-                | Ok(Compared [ diffResults ]) ->
+                match diffsOf (Runner.run (CompareNeighbours(exampleFile "Good" "en", targets))) with
+                | [ diffResults ] ->
                     match diffResults.compareeFiles with
                     | [ Same file ] -> Expect.equal file.Name "ko.json" ""
                     | other -> failtest $"unexpected comparee: %A{other}"
-                | other -> failtest $"unexpected result: %A{other}"
+                | other -> failtest $"unexpected diffs: %A{other}"
             }
 
             test "-w lists all keys" {
-                match Runner.run defaultOptions (ListKeys(exampleFile "GoodNested" "en")) with
-                | Ok(KeyList(file, keys)) ->
-                    Expect.equal file.Name "en.json" ""
-                    Expect.equal (keys |> Seq.map (fun k -> k.path) |> List.ofSeq) [ ":nested:key" ] ""
+                match Runner.run (ListKeys(exampleFile "GoodNested" "en")) with
+                | Ok(KeyList loaded) ->
+                    Expect.equal loaded.file.Name "en.json" ""
+                    Expect.equal (loaded.keys |> Seq.map (fun k -> k.path) |> List.ofSeq) [ ":nested:key" ] ""
                 | other -> failtest $"unexpected result: %A{other}"
             }
 

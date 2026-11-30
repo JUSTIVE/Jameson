@@ -18,19 +18,22 @@ type private RawArguments =
     {
         runner: RunnerSpec option
         help: bool
-        options: RunOptions
+        strict: bool
+        verbose: bool
+        convention: CheckConventionType option
+        outputPath: string option
+        autoFill: bool
     }
 
 let private emptyArguments =
     {
         runner = None
         help = false
-        options =
-            {
-                strict = false
-                verbose = false
-                convention = None
-            }
+        strict = false
+        verbose = false
+        convention = None
+        outputPath = None
+        autoFill = false
     }
 
 let parseConvention (value: string) : Result<CheckConventionType, JamesonError> =
@@ -48,28 +51,27 @@ let rec private tokenize (raw: RawArguments) (args: string list) : JamesonResult
         | Some _ -> Error [ JamesonError.MultipleCommands ]
         | None -> tokenize { raw with runner = Some spec } rest
 
-    let withOptions update rest =
-        tokenize
-            { raw with
-                options = update raw.options
-            }
-            rest
-
     match args with
     | [] -> Ok raw
     | "-t" :: source :: target :: rest -> withRunner (TargetSpec(source, target)) rest
     | "-g" :: source :: rest -> withRunner (GeneralSpec source) rest
     | "-w" :: source :: rest -> withRunner (ShowSpec source) rest
-    | ("-t" | "-g" | "-w") :: _ -> Error [ JamesonError.InsufficientPathArgument ]
+    | "-o" :: directory :: rest -> tokenize { raw with outputPath = Some directory } rest
+    | ("-t" | "-g" | "-w" | "-o") :: _ -> Error [ JamesonError.InsufficientPathArgument ]
     | [ "-c" ] -> Error [ JamesonError.MissingCheckConventionType ]
     | "-c" :: value :: rest ->
         parseConvention value
         |> Result.mapErrorToList
-        |> Result.bind (fun convention -> withOptions (fun o -> { o with convention = Some convention }) rest)
-    | "--s" :: rest -> withOptions (fun o -> { o with strict = true }) rest
-    | "--v" :: rest -> withOptions (fun o -> { o with verbose = true }) rest
+        |> Result.bind (fun convention ->
+            tokenize
+                { raw with
+                    convention = Some convention
+                }
+                rest)
+    | "--f" :: rest -> tokenize { raw with autoFill = true } rest
+    | "--s" :: rest -> tokenize { raw with strict = true } rest
+    | "--v" :: rest -> tokenize { raw with verbose = true } rest
     | "--h" :: rest -> tokenize { raw with help = true } rest
-    | ("-o" | "--f") as feature :: _ -> Error [ JamesonError.NotImplemented feature ]
     | unknown :: _ -> Error [ JamesonError.InvalidArgument unknown ]
 
 let private parseFile (path: string) : JamesonResult<JsonFile> =
@@ -108,6 +110,40 @@ let private parseCommand (raw: RawArguments) : JamesonResult<Command> =
     | false, Some spec -> parseRunCommand spec |> Result.map Run
     | false, None -> Error [ JamesonError.MissingCommand ]
 
+let private parseOutput (raw: RawArguments) : JamesonResult<OutputDirectory option> =
+    match raw.outputPath with
+    | None -> Ok None
+    | Some path ->
+        OutputDirectory.parse path
+        |> Result.map Some
+        |> Result.mapError (JamesonError.ofPathProblem path)
+        |> Result.mapErrorToList
+
+let private parseOptions (raw: RawArguments) : JamesonResult<RunOptions> =
+    parseOutput raw
+    |> Result.map (fun output ->
+        {
+            strict = raw.strict
+            verbose = raw.verbose
+            convention = raw.convention
+            output = output
+            autoFill = raw.autoFill
+        })
+
+/// `-o` and `--f` work on comparisons, so they make no sense for `-w`.
+let private requireApplicable (raw: RawArguments) (command: Command) : JamesonResult<unit> =
+    match command with
+    | Run(ListKeys _) ->
+        [
+            if raw.outputPath.IsSome then
+                JamesonError.OptionNotApplicable("-o", "-w")
+            if raw.autoFill then
+                JamesonError.OptionNotApplicable("--f", "-w")
+        ]
+        |> Result.ofErrors
+    | ShowHelp
+    | Run _ -> Ok()
+
 let parse (arguments: string array) : JamesonResult<Invocation> =
     match List.ofArray arguments with
     | [] -> Error [ JamesonError.NoArgument ]
@@ -115,10 +151,7 @@ let parse (arguments: string array) : JamesonResult<Invocation> =
         result {
             let! raw = tokenize emptyArguments args
             let! command = parseCommand raw
-
-            return
-                {
-                    command = command
-                    options = raw.options
-                }
+            and! options = parseOptions raw
+            do! requireApplicable raw command
+            return { command = command; options = options }
         }

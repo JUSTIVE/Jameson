@@ -12,6 +12,8 @@ let private defaultOptions: RunOptions =
         strict = false
         verbose = false
         convention = None
+        output = None
+        autoFill = false
     }
 
 let private compareGood =
@@ -78,8 +80,33 @@ let tests =
             parsesTo "invalid convention" [| "-c"; "" |] (Error [ JamesonError.InvalidCheckConventionType "" ])
             parsesTo "unknown option" [| "-x" |] (Error [ JamesonError.InvalidArgument "-x" ])
             parsesTo "insufficient paths" [| "-t"; "a.json" |] (Error [ JamesonError.InsufficientPathArgument ])
-            parsesTo "not implemented -o" [| "-o"; "out" |] (Error [ JamesonError.NotImplemented "-o" ])
-            parsesTo "not implemented --f" [| "--f" |] (Error [ JamesonError.NotImplemented "--f" ])
+            test "-o and --f" {
+                match optionsOf [| "-o"; "out"; "--f" |] with
+                | Ok options ->
+                    Expect.isTrue options.autoFill "--f"
+
+                    Expect.equal
+                        (options.output |> Option.map (fun d -> d.Path))
+                        (Some(System.IO.Path.GetFullPath "out"))
+                        "-o"
+                | Error e -> failtest $"%A{e}"
+            }
+
+            parsesTo "-o needs a directory" [| "-o" |] (Error [ JamesonError.InsufficientPathArgument ])
+
+            parsesTo
+                "-o must not be an existing file"
+                (Array.append compareGood [| "-o"; examplePath "Good" "en" |])
+                (Error [ JamesonError.InvalidPathType(examplePath "Good" "en") ])
+
+            parsesTo
+                "-o and --f don't apply to -w"
+                [| "-w"; examplePath "Good" "en"; "-o"; "out"; "--f" |]
+                (Error
+                    [
+                        JamesonError.OptionNotApplicable("-o", "-w")
+                        JamesonError.OptionNotApplicable("--f", "-w")
+                    ])
 
             parsesTo
                 "two commands"

@@ -14,6 +14,7 @@
     <Compile Include="NameChangerTests.fs" />
     <Compile Include="JsonParserTests.fs" />
     <Compile Include="TargetRunnerTests.fs" />
+    <Compile Include="ExportTests.fs" />
     <Compile Include="Main.fs" />
   </ItemGroup>
 

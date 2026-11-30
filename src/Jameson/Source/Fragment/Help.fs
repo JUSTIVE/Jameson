@@ -16,8 +16,8 @@ options :
     --s\t\t\t\t\tcompare strictly. will return 0 only when all the files have same key
     --v\t\t\t\t\tshow log verbosely
     --h\t\t\t\t\tshow help
-    -o <outputDirectory>\t\t(not implemented yet) dump diff file to <outputDirectory>
-    --f\t\t\t\t\t(not implemented yet) auto generate missing keys
+    -o <outputDirectory>\t\tdump <source>_vs_<target>.diff.json files to <outputDirectory>
+    --f\t\t\t\t\tauto generate missing keys into <name>.filled.json (values copied from the other file)
         "
     |> printfn "%s"
 

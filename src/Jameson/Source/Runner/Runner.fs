@@ -4,8 +4,9 @@ open Diff
 open Errors
 open Invocation
 
-let run (options: RunOptions) (command: RunCommand) : JamesonResult<RunOutput> =
+/// Read and compare files. Only loading can fail here; judging the result is `Verdict`'s job.
+let run (command: RunCommand) : JamesonResult<RunOutput> =
     match command with
-    | CompareFiles(source, target) -> TargetRunner.run options source target
-    | CompareNeighbours(source, targets) -> GeneralRunner.run options source targets
-    | ListKeys source -> ShowRunner.run options source
+    | CompareFiles(source, target) -> TargetRunner.run source target
+    | CompareNeighbours(source, targets) -> GeneralRunner.run source targets
+    | ListKeys source -> ShowRunner.run source

@@ -51,6 +51,9 @@ let printKeyList show indent (file: JsonFile) (keys: FileKeySet) =
 
     innerPrint |> showPrint show
 
+let printWrittenFile show indent (path: string) =
+    print show indent ConsoleColor.Cyan true $"Written : {path}"
+
 let private printOutcome show indent typeName (message: string) (errorCode: int) =
     let innerPrint () =
         printEmptyLine ()
@@ -121,6 +124,14 @@ let printInvocation show indent (invocation: Invocation) =
 
         printWithOptionName show (mid :: indent) ConsoleColor.White "strict" printBool invocation.options.strict
         printWithOptionName show (mid :: indent) ConsoleColor.White "verbose" printBool invocation.options.verbose
+        printWithOptionName show (mid :: indent) ConsoleColor.White "autoFill" printBool invocation.options.autoFill
+
+        let output =
+            invocation.options.output
+            |> Option.map (fun directory -> directory.Path)
+            |> Option.defaultValue "None"
+
+        printWithOptionName show (mid :: indent) ConsoleColor.White "output" print output
         printWithOptionName show (last :: indent) ConsoleColor.White "checkConvention" print convention
 
     innerPrint |> showPrint show

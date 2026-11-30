@@ -1,5 +1,6 @@
 module Diff
 
+open FSharp.Data
 open FileType
 
 type ChangedLine =
@@ -37,9 +38,25 @@ module DiffResults =
 
     let hasDifference (x: t) : bool = files x |> List.exists isDifferent
 
+/// A file that was read and parsed.
+type LoadedFile =
+    {
+        file: JsonFile
+        json: JsonValue
+        keys: FileKeySet
+    }
+
+/// The result of comparing one source with one target.
+type Comparison =
+    {
+        source: LoadedFile
+        target: LoadedFile
+        diff: DiffResults.t
+    }
+
 /// What a runner produced on success.
 type RunOutput =
     /// One entry per compared source/target pair.
-    | Compared of DiffResults.t list
+    | Compared of Comparison list
     /// All keys of a single file (`-w`).
-    | KeyList of JsonFile * FileKeySet
+    | KeyList of LoadedFile

@@ -7,6 +7,7 @@ open FSharp.Data
 type PathProblem =
     | Missing
     | NotAFile
+    | NotADirectory
     | Inaccessible of reason: string
 
 /// A path proven to point at an existing file. Only `JsonFile.parse` can create one.
@@ -19,6 +20,17 @@ type JsonFile =
 
     member this.Name = this.name
     member this.Path = this.fullPath
+    /// File name without extension, e.g. "ko" for "ko.json".
+    member this.Stem = Path.GetFileNameWithoutExtension this.name
+
+    member this.Directory =
+        match Path.GetDirectoryName this.fullPath with
+        | null -> ""
+        | directory -> directory
+
+/// Files Jameson itself writes; they are never picked up as comparison targets.
+let isGeneratedFile (name: string) =
+    name.EndsWith(".filled.json") || name.EndsWith(".diff.json")
 
 module JsonFile =
     let private ofInfo (info: FileInfo) =
@@ -44,9 +56,32 @@ module JsonFile =
                 directory.GetFiles "*.json"
                 |> Array.toList
                 |> List.map ofInfo
-                |> List.filter (fun neighbour -> neighbour.fullPath <> file.fullPath)
+                |> List.filter (fun neighbour ->
+                    neighbour.fullPath <> file.fullPath && not (isGeneratedFile neighbour.name))
                 |> List.sortBy (fun neighbour -> neighbour.fullPath)
                 |> Ok
+        with ex ->
+            Error(Inaccessible ex.Message)
+
+/// A directory to write into: anything but an existing file. It is created when first written to.
+type OutputDirectory =
+    private
+        {
+            directoryPath: string
+        }
+
+    member this.Path = this.directoryPath
+
+module OutputDirectory =
+    let parse (path: string) : Result<OutputDirectory, PathProblem> =
+        try
+            if File.Exists path then
+                Error NotADirectory
+            else
+                Ok
+                    {
+                        directoryPath = Path.GetFullPath path
+                    }
         with ex ->
             Error(Inaccessible ex.Message)
 
