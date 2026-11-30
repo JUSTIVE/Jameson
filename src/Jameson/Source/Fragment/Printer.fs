@@ -143,7 +143,15 @@ let printRunnerType show indent consoleColor newline runnerType =
         | TargetRunnerOption t ->
             printType show indent $"RunnerType : TargetRunnerOption"
             printTargetRunnerOption show (ColorableIndent(MidChild, ConsoleColor.White) :: indent) t
-        | GeneralRunnerOption g -> printType show indent $"RunnerType : GeneralRunnerOption"
+        | GeneralRunnerOption g ->
+            printType show indent $"RunnerType : GeneralRunnerOption"
+            print show (ColorableIndent(MidChild, ConsoleColor.White) :: indent) ConsoleColor.Gray true "source"
+            printFileArgument (ColorableIndent(MidChild, ConsoleColor.White) :: indent) g.source
+
+            g.targetList
+            |> List.iter (fun target ->
+                print show (ColorableIndent(MidChild, ConsoleColor.White) :: indent) ConsoleColor.Gray true "target"
+                printFileArgument (ColorableIndent(MidChild, ConsoleColor.White) :: indent) target)
         | ShowRunnerOption s ->
             printType show indent $"RunnerType : ShowRunnerOption"
             printShowRunnerOption show (ColorableIndent(MidChild, ConsoleColor.White) :: indent) s
@@ -157,21 +165,29 @@ let printOption show indent consoleColor newline option =
     | None -> print show indent ConsoleColor.DarkRed newline "None"
 
 let printCheckConvention show indent consoleColor newline (checkConvention: CheckConventionType) =
-    match checkConvention with
-    | NoConvention -> "No Convention"
-    | SimpleConventionType convention ->
-        match convention with
-        | LowerCase -> "Lower Case"
-        | UpperCase -> "Upper Case"
-    | HeadCharConventionType convention ->
-        match convention with
-        | CamelCase -> "Camel Case"
-        | PascalCase -> "Pascal Case"
-    | ComplexConventionType convention ->
-        match convention with
-        | SnakeCase -> "Snake Case"
+    NameChanger.conventionName checkConvention
     |> sprintf "checkConventionType : %s"
     |> printType show indent
+
+let printKeyList show indent (file: FileArgument) (keySet: FileKeySet) =
+    let innerPrint () =
+        printType show indent "KeyList"
+        print show indent ConsoleColor.White true $"Filename  : {file.filename}"
+
+        print
+            show
+            (ColorableIndent(LastChild, ConsoleColor.White) :: indent)
+            ConsoleColor.DarkGray
+            true
+            $"Path  : {file.path}"
+
+        keySet
+        |> Seq.map (fun pseudoJson -> pseudoJson.path)
+        |> Seq.distinct
+        |> Seq.sort
+        |> Seq.iter (fun path -> print show (EmptyChild :: indent) ConsoleColor.Gray true $"Key :\t{path}")
+
+    innerPrint |> showPrint show
 
 let printJamesonOption show indent (jamesonOption: JamesonOption.t) =
     let innerPrint () =

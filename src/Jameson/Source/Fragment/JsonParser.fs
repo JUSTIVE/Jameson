@@ -3,30 +3,16 @@ module JsonParser
 open FSharp.Data
 open FileType
 
-let joinKey (key: string) (parentPath: string) : string =
-    match parentPath with
-    | "" -> key
-    | _ -> $"{parentPath}.{key}"
-
-type JsonStructure =
-    | ComplexValue of Set<string>
-    | SimpleValue of string
-
-
-let rec keySet (parentPath: string) (state: Set<string>) (jsonValue: JsonValue) : FileKeySet =
-    let setJoinToSeq (x: seq<'a>) (y: Set<'a>) : seq<'a> = x |> Seq.append (y |> Set.toSeq)
-
+let rec private keySet (parent: string list) (jsonValue: JsonValue) : FileKeySet =
     match jsonValue with
-    | JsonValue.Array elements ->
-        elements
-        |> Array.map (keySet ($"{parentPath}") Set.empty<string>)
-        |> Array.fold setJoinToSeq Seq.empty
-        |> Set.ofSeq
+    // Empty containers still define a key; otherwise `"x": {}` would be indistinguishable from a missing `x`.
+    | JsonValue.Array [||]
+    | JsonValue.Record [||] -> Set.singleton (PseudoJson.make parent jsonValue)
+    | JsonValue.Array elements -> elements |> Seq.map (keySet parent) |> Set.unionMany
     | JsonValue.Record properties ->
         properties
-        |> Array.map (fun (key, jsonValue) -> keySet ($"{parentPath}:{key}") Set.empty<string> jsonValue)
-        |> Array.fold setJoinToSeq Seq.empty
-        |> Set.ofSeq
-    | x -> Set.add (PseudoJson.make parentPath x) Set.empty
+        |> Seq.map (fun (key, value) -> keySet (parent @ [ key ]) value)
+        |> Set.unionMany
+    | leaf -> Set.singleton (PseudoJson.make parent leaf)
 
-let parse (jsonValue: JsonValue) : FileKeySet = keySet "" Set.empty jsonValue
+let parse (jsonValue: JsonValue) : FileKeySet = keySet [] jsonValue

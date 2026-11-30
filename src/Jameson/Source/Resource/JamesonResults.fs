@@ -74,10 +74,48 @@ let INVALID_RUNNER_TYPE: JamesonResult =
         errorCode = 1
     }
 
-let INVALID_CHECK_CONVENTION_TYPE: JamesonResult =
+let INVALID_CHECK_CONVENTION_TYPE (convention: string) : JamesonResult =
     {
-        message = "invalid check convention type option"
+        message = $"invalid check convention type : {convention} (expected camel, pascal, upper, lower or snake)"
         errorCode = 1
+    }
+
+let MISSING_CHECK_CONVENTION_TYPE: JamesonResult =
+    {
+        message = "check convention type not specified (expected camel, pascal, upper, lower or snake)"
+        errorCode = 1
+    }
+
+let INVALID_JSON (path: string) (reason: string) : JamesonResult =
+    {
+        message = $"invalid json : {path} ({reason})"
+        errorCode = 1
+    }
+
+let CONVENTION_VIOLATION (convention: string) (filename: string) (paths: string list) : JamesonResult =
+    let pathLines = paths |> List.map (fun path -> $"\n\t{path}") |> String.concat ""
+
+    {
+        message = $"keys not following {convention} in {filename} :{pathLines}"
+        errorCode = 1
+    }
+
+let NO_COMPARE_TARGET (path: string) : JamesonResult =
+    {
+        message = $"no json files to compare with : {path}"
+        errorCode = 1
+    }
+
+let NO_ARGUMENT: JamesonResult =
+    {
+        message = "no arguments given"
+        errorCode = 1
+    }
+
+let DIFFERENT_NON_STRICT: JamesonResult =
+    {
+        message = "compared files have different keys (use --s to fail on differences)"
+        errorCode = 0
     }
 
 let YET_IMPLEMENTED: JamesonResult =

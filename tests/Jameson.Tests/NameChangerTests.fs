@@ -154,11 +154,30 @@ let Test_PathSnakeCase_Pascal =
 let Test_PathSnakeCase_Snake =
     testSnake snakePathTest "match_this:a:something_this:b"
 
+let Test_PathLeadingColon_Camel () =
+    // Paths produced by JsonParser start with ':' (empty first segment).
+    Expect.equal (pathConvention (HeadCharConventionType CamelCase) ":nested:snake_key") ":nested:snakeKey" ""
+
+let Test_DoubleUnderscore_Pascal () =
+    Expect.equal (setNameConvention (HeadCharConventionType PascalCase) "_a__b_") "AB" ""
+
+let Test_ConventionViolations () =
+    let keySet =
+        JsonParser.parse (FSharp.Data.JsonValue.Parse """{"okKey": 1, "bad_key": {"alsoOk": 2}, "Bad": 3}""")
+
+    Expect.equal
+        (conventionViolations (HeadCharConventionType CamelCase) keySet)
+        [ ":Bad"; ":bad_key:alsoOk" ]
+        "only keys that change under camelCase are reported"
+
 [<Tests>]
 let tests =
     testList
         "NameChanger"
         [
+            testCase "Test_PathLeadingColon_Camel" Test_PathLeadingColon_Camel
+            testCase "Test_DoubleUnderscore_Pascal" Test_DoubleUnderscore_Pascal
+            testCase "Test_ConventionViolations" Test_ConventionViolations
             testCase "Test_SingleStringCamelCase_Upper" Test_SingleStringCamelCase_Upper
             testCase "Test_SingleStringCamelCase_Lower" Test_SingleStringCamelCase_Lower
             testCase "Test_SingleStringCamelCase_Camel" Test_SingleStringCamelCase_Camel

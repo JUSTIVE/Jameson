@@ -31,7 +31,8 @@ let compare
     : Result<DiffFile, JamesonFail.t> =
     match (filetype, filetype2) with
     | (OriginFile, CompareeFile) -> Ok <| compare_ filevalue filevalue2 Removed filename
-    | (CompareeFile, OriginFile) -> Ok <| compare_ filevalue filevalue2 Added filename2
+    // Keys present only in the comparee: report them under the comparee's own name.
+    | (CompareeFile, OriginFile) -> Ok <| compare_ filevalue filevalue2 Added filename
     | _ ->
         Error
         <| JamesonFail.Default(JamesonResults.INVALID_COMPARE_TARGET filename.filename filename2.filename)

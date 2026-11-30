@@ -5,8 +5,7 @@ open JamesonResults
 open JamesonOption
 open Diff
 
-let run (option: JamesonOption.t) : Result<DiffResults.t, list<JamesonFail.t>> =
-    //printJamesonOption true [NoneChild] option
+let run (option: JamesonOption.t) : Result<RunOutput, list<JamesonFail.t>> =
     match option.runnerType with
     | TargetRunnerOption targetRunnerOption -> TargetRunner.run option targetRunnerOption
     | GeneralRunnerOption generalRunnerOption -> GeneralRunner.run option generalRunnerOption

@@ -68,9 +68,24 @@ let tests =
             parsesTo
                 "Test_Parse_CheckConvention_insufficient_argument"
                 [| "-c" |]
-                (Error [ JamesonFail.Default INSUFFICIENT_PATH_ARGUMENT ])
+                (Error [ JamesonFail.Default MISSING_CHECK_CONVENTION_TYPE ])
             parsesTo
                 "Test_Parse_CheckConvention_invalid_argument"
                 [| "-c"; "" |]
-                (Error [ JamesonFail.Default(INVALID_ARGUMENT "") ])
+                (Error [ JamesonFail.Default(INVALID_CHECK_CONVENTION_TYPE "") ])
+            test "Test_Parse_MissingFile" {
+                match parse [| "-t"; "does-not-exist.json"; "also-missing.json" |] with
+                | Error fails ->
+                    Expect.equal
+                        (fails |> List.map (fun f -> f.result))
+                        [ FILE_NOT_FOUND "does-not-exist.json"; FILE_NOT_FOUND "also-missing.json" ]
+                        "both missing files are reported"
+                | Ok _ -> failtest "missing files must not parse"
+            }
+            test "Test_Parse_General_MissingFile_ReportedOnce" {
+                Expect.equal
+                    (parse [| "-g"; "does-not-exist.json" |])
+                    (Error [ JamesonFail.Default(FILE_NOT_FOUND "does-not-exist.json") ])
+                    "a single error for a single path"
+            }
         ]

@@ -7,7 +7,7 @@ open JamesonResults
 open FileType
 open System.IO
 
-type ArgumentType = | ValidArgument
+let private JSON_PATTERN = "*.json"
 
 type MassageTarget =
     | FileT
@@ -44,31 +44,31 @@ and pathToFileArgument path =
     }
 
 and massagePath massageTarget (path: string) : Result<MassageResult, JamesonFail.t> =
-    let pathType =
-        if File.GetAttributes(path).HasFlag(FileAttributes.Directory) then
-            Array.toList (IO.Directory.GetFiles(path))
-            |> List.map pathToFileArgument
-            |> DirectoryR
-        else
-            pathToFileArgument path |> FileR
+    let jsonFilesIn (directory: DirectoryInfo) =
+        directory.GetFiles(JSON_PATTERN)
+        |> Array.toList
+        |> List.sortBy (fun file -> file.FullName)
+        |> List.map (fun file -> pathToFileArgument file.FullName)
 
-    match massageTarget with
-    | FileT ->
-        match pathType with
-        | FileR _ -> Ok pathType
-        | DirectoryR _ -> Error <| JamesonFail.Default(INVALID_PATH_TYPE path)
-    | DirectoryT ->
-        match pathType with
-        | FileR _ ->
-            match IO.Directory.GetParent(path) with
-            | null -> []
-            | parent -> Array.toList (parent.GetFiles())
-            |> List.filter (fun x -> x.FullName <> FileInfo(path).FullName)
-            |> List.map (fun x -> x.FullName)
-            |> List.map pathToFileArgument
-            |> DirectoryR
-            |> Ok
-        | DirectoryR _ -> Ok pathType
+    if File.Exists path then
+        let file = pathToFileArgument path
+
+        match massageTarget with
+        | FileT -> Ok(FileR file)
+        | DirectoryT ->
+            match IO.Directory.GetParent(file.path) with
+            | null -> Ok(DirectoryR [])
+            | parent ->
+                jsonFilesIn parent
+                |> List.filter (fun x -> x.path <> file.path)
+                |> DirectoryR
+                |> Ok
+    elif Directory.Exists path then
+        match massageTarget with
+        | FileT -> Error <| JamesonFail.Default(INVALID_PATH_TYPE path)
+        | DirectoryT -> Ok(DirectoryR(jsonFilesIn (DirectoryInfo path)))
+    else
+        Error <| JamesonFail.Default(FILE_NOT_FOUND path)
 
 and parseCheckConvention state argument =
     match argument with
@@ -82,8 +82,8 @@ and parseCheckConvention state argument =
         | "upper" -> OkValue(SimpleConventionType UpperCase)
         | "lower" -> OkValue(SimpleConventionType LowerCase)
         | "snake" -> OkValue(ComplexConventionType SnakeCase)
-        | _ -> Error [ JamesonFail.Default(INVALID_ARGUMENT g) ]
-    | _ -> Error [ JamesonFail.Default INSUFFICIENT_PATH_ARGUMENT ]
+        | _ -> Error [ JamesonFail.Default(INVALID_CHECK_CONVENTION_TYPE g) ]
+    | _ -> Error [ JamesonFail.Default MISSING_CHECK_CONVENTION_TYPE ]
 
 and parseShowRunnerOption state argument =
     match argument with
@@ -111,6 +111,7 @@ and parseGeneralRunnerOption
         let targetPathResolveResult = massagePath DirectoryT g
 
         match (sourcePathResolveResult, targetPathResolveResult) with
+        | Ok(FileR _), Ok(DirectoryR []) -> Error [ JamesonFail.Default(NO_COMPARE_TARGET g) ]
         | Ok(FileR(sourceFileArgument)), Ok(DirectoryR(neighbourFiles)) ->
             Ok(
                 (JamesonOption.setRunnerTypeLens
@@ -123,9 +124,9 @@ and parseGeneralRunnerOption
                 t
             )
         | Ok _, Ok _ -> Error [ JamesonFail.Default(INVALID_PATH_TYPE g) ]
-        | Ok _, Error e1 -> Error [ e1 ]
-        | Error e1, Ok _ -> Error [ e1 ]
-        | Error e1, Error e2 -> Error [ e1; e2 ]
+        // Both results describe the same path, so report its error only once.
+        | Error e1, _
+        | _, Error e1 -> Error [ e1 ]
     | _ -> Error [ JamesonFail.Default INSUFFICIENT_PATH_ARGUMENT ]
 
 and parseTargetRunnerOption

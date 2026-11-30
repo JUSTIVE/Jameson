@@ -29,12 +29,14 @@ dotnet tool install --global --add-source ./artifacts Jameson
 options : 
 |options | descriptions|implemented|
 |---|---|---|
-|-o \<outputDirectory\>|dump diff file to \<outputDirectory\>|🚫|
-|-c \<camel,pascal,upper,lower\>|check key naming convention with given convention type|🚫|
-|--s|compare strictly. will return 0 only when all the files have same key|✅|
+|-c \<camel,pascal,upper,lower,snake\>|check key naming convention with given convention type|✅|
+|--s|compare strictly. will return 0 only when all the files have same key (without it, differences are printed but exit code is 0)|✅|
 |--v|show log verbosely|✅|
 |--h|show help|✅|
+|-o \<outputDirectory\>|dump diff file to \<outputDirectory\>|🚫|
 |--f|auto generate missing keys|🚫|
+
+`-g` compares the source with every other `*.json` file in the same directory.
 
 ## Development
 

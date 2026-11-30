@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="ArgumentParserTests.fs" />
     <Compile Include="NameChangerTests.fs" />
+    <Compile Include="JsonParserTests.fs" />
     <Compile Include="TargetRunnerTests.fs" />
     <Compile Include="Main.fs" />
   </ItemGroup>

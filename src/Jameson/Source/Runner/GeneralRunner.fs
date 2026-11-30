@@ -5,48 +5,29 @@ open JamesonResults
 open JamesonOption
 open Diff
 
-let run jamesonOption (generalRunnerOption: GeneralRunnerOption) : Result<DiffResults.t, list<JamesonFail.t>> =
-    Error [ JamesonFail.make YET_IMPLEMENTED None ]
-    //let source = generalRunnerOption.source
-    //let targetFiles = generalRunnerOption.targetList
+/// Compare the source with every neighbouring json file (`-g`).
+let run jamesonOption (generalRunnerOption: GeneralRunnerOption) : Result<RunOutput, JamesonFail.t list> =
+    match generalRunnerOption.targetList with
+    | [] -> Error [ JamesonFail.Default(NO_COMPARE_TARGET generalRunnerOption.source.path) ]
+    | targets ->
+        let results =
+            targets
+            |> List.map (TargetRunner.compareFiles jamesonOption generalRunnerOption.source)
 
-    //let readKeyFileSetResult path =
-    //    match readJSONFile path with
-    //    | Fail(jamesonResult)-> Fail(jamesonResult)
-    //    | Success(jsonValue) -> Success <|parse jsonValue
+        let fails =
+            results
+            |> List.collect (function
+                | Error fails -> fails
+                | Ok _ -> [])
+            // The source's own convention violations show up once per target.
+            |> List.distinct
 
-    //let originFileKeySetResult = readKeyFileSetResult source.path
-
-    //let compareStep originFileKeySet comparingFileKeySet =
-    //    let compareeResult =
-    //        compare
-    //            (target,CompareeFile,comparingFileKeySet)
-    //            (source,OriginFile,originFileKeySet)
-    //    let strictStep strict originFile compareeFile :Result<DiffResults,list<JamesonResult>> =
-    //        let diffResults =  Success <|DiffFile_ originFile [compareeFile]
-    //        match originFile,compareeFile with
-    //        | Same _,Same _ ->  diffResults
-    //        |  _ ->
-    //            if strict
-    //            then Fail [NOT_SAME]
-    //            else diffResults
-    //    let targetFileKeySetResult = readKeyFileSetResult comparingFileKeySet
-    //    let compareeResult =
-    //        compare
-    //            (target,CompareeFile,targetFileKeySetResult)
-    //            (source,OriginFile,originFileKeySetResult)
-    //    match compareeResult with
-    //    | Success x -> strictStep
-    //    | Fail -> strictStep
-
-
-
-    //let rec generalFileRunner (runResults:list<JamesonResult>) (targetFileList:list<FileArgument>):Result<DiffResults,list<JamesonResult>> =
-    //    match targetFile with
-    //    | [] -> runResults
-    //    | h::t ->
-    //        generalFileRunner (runResults::compareeResult) (t)
-
-    //let compareResults = generalFileRunner [] generalRunnerOption.targetCandidate
-    //match Summarize compareResults with
-    //| AllSuccess x->Success()
+        match fails with
+        | [] ->
+            results
+            |> List.choose (function
+                | Ok diffResults -> Some diffResults
+                | Error _ -> None)
+            |> Compared
+            |> Ok
+        | fails -> Error fails

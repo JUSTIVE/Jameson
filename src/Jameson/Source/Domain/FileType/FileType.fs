@@ -7,11 +7,28 @@ type FileArgument = { filename: string; path: string }
 let FileArgument_ filename path : FileArgument = { filename = filename; path = path }
 
 module PseudoJson =
-    type t = { path: string; value: JsonValue }
+    /// A leaf of a JSON document. `segments` are the object keys leading to the leaf;
+    /// `path` is the printable/comparable form (":a:b"), with ':' and '\' inside keys escaped
+    /// so that {"a:b": 1} and {"a": {"b": 1}} never collide.
+    type t =
+        {
+            path: string
+            segments: string list
+            value: JsonValue
+        }
 
-    let make path value = { path = path; value = value }
+    let private escape (segment: string) =
+        segment.Replace("\\", "\\\\").Replace(":", "\\:")
 
-let compareJsonLeaf (originPath, originValue) (targetPath, targetValue) = originPath = targetPath
+    let pathOf (segments: string list) : string =
+        segments |> List.map (fun segment -> ":" + escape segment) |> String.concat ""
+
+    let make (segments: string list) value =
+        {
+            path = pathOf segments
+            segments = segments
+            value = value
+        }
 
 type FileKeySet = Set<PseudoJson.t>
 
