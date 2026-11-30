@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <!-- BenchmarkDotNet generates projects next to the binaries and needs real globalization for its reports. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="TestData.fs" />
+    <Compile Include="Competitors.fs" />
+    <Compile Include="KeyComparisonBenchmarks.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" />
+    <PackageReference Include="FSharp.Data" />
+    <PackageReference Include="Newtonsoft.Json" />
+    <PackageReference Include="JsonDiffPatch.Net" />
+    <PackageReference Include="SystemTextJson.JsonDiffPatch" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Jameson/Jameson.fsproj" />
+  </ItemGroup>
+
+</Project>

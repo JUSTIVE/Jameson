@@ -1,0 +1,81 @@
+module KeyComparisonBenchmarks
+
+open System.IO
+open BenchmarkDotNet.Attributes
+open BenchmarkDotNet.Configs
+open FileType
+
+[<MemoryDiagnoser>]
+[<GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByParams)>]
+type KeyComparison() =
+    let mutable pair = Unchecked.defaultof<TestData.Pair>
+    let mutable files = Unchecked.defaultof<JsonFile * JsonFile>
+    let mutable directory = ""
+
+    /// Number of leaf keys in the source file.
+    [<Params(1_000, 10_000, 100_000)>]
+    member val Keys = 0 with get, set
+
+    [<GlobalSetup>]
+    member this.Setup() =
+        pair <- TestData.generate this.Keys
+        directory <- Directory.CreateTempSubdirectory("jameson-bench-").FullName
+
+        let write name (text: string) =
+            let path = Path.Combine(directory, name)
+            File.WriteAllText(path, text)
+
+            match JsonFile.parse path with
+            | Ok file -> file
+            | Error problem -> failwith $"%A{problem}"
+
+        files <- write "source.json" pair.Source, write "target.json" pair.Target
+
+        // Every key-set implementation must agree before anything is measured.
+        let expected = pair.MissingInTarget, pair.MissingInSource
+
+        for name, actual in
+            [
+                "Jameson", Competitors.jameson files pair.Source pair.Target
+                "System.Text.Json", Competitors.systemTextJson pair.Source pair.Target
+                "FSharp.Data", Competitors.fsharpData pair.Source pair.Target
+                "Newtonsoft.Json", Competitors.newtonsoft pair.Source pair.Target
+            ] do
+            if actual <> expected then
+                failwith $"{name} found {actual}, expected {expected}"
+
+        if
+            not (Competitors.jsonDiffPatchDotNet pair.Source pair.Target)
+            || not (Competitors.systemTextJsonDiffPatch pair.Source pair.Target)
+        then
+            failwith "diff libraries found no difference"
+
+    [<GlobalCleanup>]
+    member _.Cleanup() = Directory.Delete(directory, true)
+
+    [<Benchmark(Baseline = true, Description = "Jameson")>]
+    member _.Jameson() =
+        Competitors.jameson files pair.Source pair.Target
+
+    [<Benchmark(Description = "Jameson end-to-end (with file IO)")>]
+    member _.JamesonWithIO() = Competitors.jamesonWithIO files
+
+    [<Benchmark(Description = "System.Text.Json + HashSet")>]
+    member _.SystemTextJson() =
+        Competitors.systemTextJson pair.Source pair.Target
+
+    [<Benchmark(Description = "FSharp.Data + HashSet")>]
+    member _.FSharpData() =
+        Competitors.fsharpData pair.Source pair.Target
+
+    [<Benchmark(Description = "Newtonsoft.Json + HashSet")>]
+    member _.Newtonsoft() =
+        Competitors.newtonsoft pair.Source pair.Target
+
+    [<Benchmark(Description = "JsonDiffPatch.Net (full diff)")>]
+    member _.JsonDiffPatchNet() =
+        Competitors.jsonDiffPatchDotNet pair.Source pair.Target
+
+    [<Benchmark(Description = "SystemTextJson.JsonDiffPatch (full diff)")>]
+    member _.SystemTextJsonDiffPatch() =
+        Competitors.systemTextJsonDiffPatch pair.Source pair.Target

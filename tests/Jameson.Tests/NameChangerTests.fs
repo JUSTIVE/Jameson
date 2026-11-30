@@ -90,8 +90,7 @@ let Test_DoubleUnderscore_Pascal () =
     Expect.equal (setNameConvention (HeadCharConventionType PascalCase) "_a__b_") "AB" ""
 
 let Test_ConventionViolations () =
-    let keySet =
-        JsonParser.parse (FSharp.Data.JsonValue.Parse """{"okKey": 1, "bad_key": {"alsoOk": 2}, "Bad": 3}""")
+    let keySet = TestFiles.keysOf """{"okKey": 1, "bad_key": {"alsoOk": 2}, "Bad": 3}"""
 
     Expect.equal
         (conventionViolations (HeadCharConventionType CamelCase) keySet)

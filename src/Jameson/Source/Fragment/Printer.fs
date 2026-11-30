@@ -12,14 +12,13 @@ open PrinterUtil
 let private mid = ColorableIndent(MidChild, ConsoleColor.White)
 let private last = ColorableIndent(LastChild, ConsoleColor.White)
 
-let printDiffLines show indent difflines =
-    let printDiffLine indent diffline =
-        match diffline with
-        | Changed(Added line) -> print show indent ConsoleColor.Green true $"Added :\t\t{line.path}"
-        | Changed(Removed line) -> print show indent ConsoleColor.Red true $"Removed :\t{line.path}"
-        | NotChanged _ -> ()
+let printDiffLines show indent (lines: ChangedLine list) =
+    let printDiffLine indent line =
+        match line with
+        | Added entry -> print show indent ConsoleColor.Green true $"Added :\t\t{entry.path}"
+        | Removed entry -> print show indent ConsoleColor.Red true $"Removed :\t{entry.path}"
 
-    (fun () -> difflines |> List.iter (printDiffLine indent)) |> showPrint show
+    (fun () -> lines |> List.iter (printDiffLine indent)) |> showPrint show
 
 let private printFileHeader show indent (file: JsonFile) =
     print show indent ConsoleColor.White true $"Filename  : {file.Name}"
@@ -38,16 +37,13 @@ let printDiffFile show indent (diffFile: DiffFile) =
 
     innerPrint |> showPrint show
 
-let printKeyList show indent (file: JsonFile) (keys: FileKeySet) =
+let printKeyList show indent (file: JsonFile) (keys: KeySet) =
     let innerPrint () =
         printType show indent "KeyList"
         printFileHeader show indent file
 
-        keys
-        |> Seq.map (fun pseudoJson -> pseudoJson.path)
-        |> Seq.distinct
-        |> Seq.sort
-        |> Seq.iter (fun path -> print show (EmptyChild :: indent) ConsoleColor.Gray true $"Key :\t{path}")
+        KeySet.sortedPaths keys
+        |> List.iter (fun path -> print show (EmptyChild :: indent) ConsoleColor.Gray true $"Key :\t{path}")
 
     innerPrint |> showPrint show
 

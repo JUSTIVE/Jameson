@@ -33,13 +33,18 @@ jobs:
 
       - name: Check formatting
         if: matrix.os == 'ubuntu-latest'
-        run: dotnet fantomas --check src tests
+        run: dotnet fantomas --check src tests bench
 
       - name: Build
         run: dotnet build Jameson.slnx --no-restore --configuration Release
 
       - name: Test
         run: dotnet test Jameson.slnx --no-build --configuration Release
+
+      # A dry run checks that every benchmarked implementation agrees on the result; it is not a measurement.
+      - name: Benchmark smoke test
+        if: matrix.os == 'ubuntu-latest'
+        run: dotnet run --no-build --configuration Release --project bench/Jameson.Benchmarks -- --filter '*' --job dry --inProcess
 
       - name: Pack dotnet tool
         if: matrix.os == 'ubuntu-latest'

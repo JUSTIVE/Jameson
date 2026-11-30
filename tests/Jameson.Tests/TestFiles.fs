@@ -24,3 +24,11 @@ let withTempJson (content: string) (action: string -> unit) =
         action path
     finally
         directory.Delete(true)
+
+/// Keys of a JSON text, parsed the way the app does.
+let keysOf (json: string) : KeySet =
+    use document = System.Text.Json.JsonDocument.Parse json
+    JsonParser.parse document.RootElement
+
+let pathsOf (json: string) : Set<string> =
+    keysOf json |> KeySet.sortedPaths |> Set.ofList

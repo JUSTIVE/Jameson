@@ -71,8 +71,20 @@ Jameson follows **Railway Oriented Programming**, **parse, don't validate** and 
 - The command line is *parsed* into an `Invocation` (`ArgumentParser.fs`): files become `JsonFile` values that can only be created by a parser that proved the file exists, and `-g` targets are a `NonEmptyList`.
 - Steps are chained with the `result { }` builder (`Railway.fs`): `let!` stops at the first failure, `and!` runs independent steps and reports all of their failures together.
 
+### Benchmarks
+
+`bench/Jameson.Benchmarks` compares Jameson with System.Text.Json, FSharp.Data and Newtonsoft.Json key-set
+implementations and with the JsonDiffPatch.Net / SystemTextJson.JsonDiffPatch diff libraries.
+At 100,000 keys Jameson takes 77 ms (it took 457 ms before the System.Text.Json/`KeySet` optimization).
+See [bench/RESULTS.md](bench/RESULTS.md).
+
+```bash
+dotnet run -c Release --project bench/Jameson.Benchmarks -- --filter '*' --inProcess
+```
+
 | Path | Description |
 |---|---|
 | `src/Jameson` | CLI application |
 | `tests/Jameson.Tests` | Unit & integration tests (Expecto) |
+| `bench/Jameson.Benchmarks` | BenchmarkDotNet comparison with other JSON libraries |
 | `example` | Sample i18n JSON files |

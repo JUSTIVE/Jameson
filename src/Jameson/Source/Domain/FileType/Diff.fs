@@ -1,24 +1,23 @@
 module Diff
 
-open FSharp.Data
+open System.Text.Json
 open FileType
 
+/// A key one side lacks: `Removed` from the origin, or `Added` by the comparee.
 type ChangedLine =
-    | Added of PseudoJson.t
-    | Removed of PseudoJson.t
+    | Added of KeyEntry
+    | Removed of KeyEntry
 
-type DiffLine =
-    | Changed of ChangedLine
-    | NotChanged of PseudoJson.t
-
-let isChangedLine (x: DiffLine) : bool =
-    match x with
-    | Changed _ -> true
-    | NotChanged _ -> false
+module ChangedLine =
+    let entry (line: ChangedLine) : KeyEntry =
+        match line with
+        | Added entry
+        | Removed entry -> entry
 
 type DiffFile =
     | Same of JsonFile
-    | Different of JsonFile * list<DiffLine>
+    /// Only the changed keys, sorted by path.
+    | Different of JsonFile * ChangedLine list
 
 let isDifferent (x: DiffFile) : bool =
     match x with
@@ -42,8 +41,8 @@ module DiffResults =
 type LoadedFile =
     {
         file: JsonFile
-        json: JsonValue
-        keys: FileKeySet
+        json: JsonElement
+        keys: KeySet
     }
 
 /// The result of comparing one source with one target.

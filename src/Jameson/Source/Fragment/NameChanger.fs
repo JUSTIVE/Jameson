@@ -52,13 +52,12 @@ let setNameConvention namingConventionType (value: string) : string =
     | HeadCharConventionType convention -> headCharConvention convention value
     | ComplexConventionType convention -> complexConvention convention value
 
-/// Paths of every key in `fileKeySet` that would change when converted to `convention`.
-let conventionViolations (convention: CheckConventionType) (fileKeySet: FileKeySet) : string list =
-    fileKeySet
-    |> Seq.filter (fun pseudoJson ->
-        pseudoJson.segments
+/// Paths of every key in `keys` with a segment that would change when converted to `convention`.
+let conventionViolations (convention: CheckConventionType) (keys: KeySet) : string list =
+    keys.Entries
+    |> Seq.filter (fun entry ->
+        entry.reversedSegments
         |> List.exists (fun segment -> setNameConvention convention segment <> segment))
-    |> Seq.map (fun pseudoJson -> pseudoJson.path)
-    |> Seq.distinct
-    |> Seq.sort
+    |> Seq.map (fun entry -> entry.path)
+    |> Seq.sortWith (fun a b -> String.CompareOrdinal(a, b))
     |> List.ofSeq

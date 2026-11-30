@@ -8,5 +8,9 @@
     <PackageVersion Include="Expecto" Version="11.1.1" />
     <PackageVersion Include="YoloDev.Expecto.TestSdk" Version="0.16.1" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageVersion Include="JsonDiffPatch.Net" Version="2.5.0" />
+    <PackageVersion Include="SystemTextJson.JsonDiffPatch" Version="2.0.0" />
   </ItemGroup>
 </Project>

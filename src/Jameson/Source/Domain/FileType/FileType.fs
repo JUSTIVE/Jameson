@@ -1,7 +1,8 @@
 module FileType
 
+open System
+open System.Collections.Generic
 open System.IO
-open FSharp.Data
 
 /// Why a path could not become a `JsonFile`.
 type PathProblem =
@@ -85,28 +86,64 @@ module OutputDirectory =
         with ex ->
             Error(Inaccessible ex.Message)
 
-module PseudoJson =
-    /// A leaf of a JSON document. `segments` are the object keys leading to the leaf;
-    /// `path` is the printable/comparable form (":a:b"), with ':' and '\' inside keys escaped
-    /// so that {"a:b": 1} and {"a": {"b": 1}} never collide.
-    type t =
+/// One key of a JSON document: the object keys leading to a leaf (or to an empty object/array).
+type KeyEntry =
+    {
+        /// Printable/comparable form (":a:b"), with ':' and '\' inside keys escaped
+        /// so that {"a:b": 1} and {"a": {"b": 1}} never collide.
+        path: string
+        /// The keys from leaf to root. Reversed so that siblings share their parent's list.
+        reversedSegments: string list
+    }
+
+    member this.Segments = List.rev this.reversedSegments
+
+module KeyEntry =
+    let private needsEscape = [| ':'; '\\' |]
+
+    let escape (segment: string) : string =
+        if segment.IndexOfAny needsEscape < 0 then
+            segment
+        else
+            segment.Replace("\\", "\\\\").Replace(":", "\\:")
+
+/// Every key of a document, unique by path. Only `KeySet.build` can create one.
+[<CustomEquality; NoComparison>]
+type KeySet =
+    private
         {
-            path: string
-            segments: string list
-            value: JsonValue
+            entries: Dictionary<string, KeyEntry>
         }
 
-    let private escape (segment: string) =
-        segment.Replace("\\", "\\\\").Replace(":", "\\:")
+    member this.Count = this.entries.Count
+    member this.Contains(path: string) = this.entries.ContainsKey path
+    member this.Entries: seq<KeyEntry> = this.entries.Values
 
-    let pathOf (segments: string list) : string =
-        segments |> List.map (fun segment -> ":" + escape segment) |> String.concat ""
+    override this.Equals(other) =
+        match other with
+        | :? KeySet as other ->
+            this.entries.Count = other.entries.Count
+            && this.entries.Keys |> Seq.forall other.entries.ContainsKey
+        | _ -> false
 
-    let make (segments: string list) value =
-        {
-            path = pathOf segments
-            segments = segments
-            value = value
-        }
+    override this.GetHashCode() = this.entries.Count
 
-type FileKeySet = Set<PseudoJson.t>
+module KeySet =
+    /// Collect keys through `fill`; adding a path twice keeps the first entry.
+    let build (fill: (KeyEntry -> unit) -> unit) : KeySet =
+        let entries = Dictionary<string, KeyEntry>(StringComparer.Ordinal)
+        fill (fun entry -> entries.TryAdd(entry.path, entry) |> ignore)
+        { entries = entries }
+
+    /// Paths sorted ordinally, for deterministic output.
+    let sortedPaths (keys: KeySet) : string list =
+        keys.entries.Keys
+        |> Seq.sortWith (fun a b -> String.CompareOrdinal(a, b))
+        |> List.ofSeq
+
+    /// Entries of `theirs` that `mine` lacks, sorted by path.
+    let missingFrom (mine: KeySet) (theirs: KeySet) : KeyEntry list =
+        theirs.entries.Values
+        |> Seq.filter (fun entry -> not (mine.entries.ContainsKey entry.path))
+        |> Seq.sortWith (fun a b -> String.CompareOrdinal(a.path, b.path))
+        |> List.ofSeq

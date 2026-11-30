@@ -5,4 +5,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Jameson.Tests/Jameson.Tests.fsproj" />
   </Folder>
+  <Folder Name="/bench/">
+    <Project Path="bench/Jameson.Benchmarks/Jameson.Benchmarks.fsproj" />
+  </Folder>
 </Solution>

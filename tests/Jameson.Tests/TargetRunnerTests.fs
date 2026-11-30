@@ -32,9 +32,8 @@ let private changedKeys (diffFile: DiffFile) =
     | Different(file, lines) ->
         lines
         |> List.choose (function
-            | Changed(Added l)
-            | Changed(Removed l) -> Some(file.Name, l.path)
-            | NotChanged _ -> None)
+            | Added l
+            | Removed l -> Some(file.Name, l.path))
     | Same _ -> []
 
 [<Tests>]
@@ -151,7 +150,7 @@ let tests =
                 match Runner.run (ListKeys(exampleFile "GoodNested" "en")) with
                 | Ok(KeyList loaded) ->
                     Expect.equal loaded.file.Name "en.json" ""
-                    Expect.equal (loaded.keys |> Seq.map (fun k -> k.path) |> List.ofSeq) [ ":nested:key" ] ""
+                    Expect.equal (FileType.KeySet.sortedPaths loaded.keys) [ ":nested:key" ] ""
                 | other -> failtest $"unexpected result: %A{other}"
             }
 

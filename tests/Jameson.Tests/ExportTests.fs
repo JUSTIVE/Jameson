@@ -2,7 +2,7 @@ module ExportTests
 
 open System.IO
 open Expecto
-open FSharp.Data
+open System.Text.Json.Nodes
 open Diff
 open Errors
 open Invocation
@@ -17,8 +17,14 @@ let private defaultOptions: RunOptions =
         autoFill = false
     }
 
-let private paths (json: JsonValue) =
-    JsonParser.parse json |> Seq.map (fun k -> k.path) |> Set.ofSeq
+let private paths (node: JsonNode | null) = pathsOf (JsonWriter.toText node)
+
+let private parse (json: string) : JsonNode | null = JsonNode.Parse json
+
+let private valueOf<'a> (node: JsonNode | null) : 'a =
+    match node with
+    | null -> failtest "unexpected null"
+    | node -> node.GetValue<'a>()
 
 let private wrongOutput () =
     match Runner.run (CompareFiles(exampleFile "Wrong" "ko", exampleFile "Wrong" "en")) with
@@ -42,19 +48,22 @@ let tests =
         "Export"
         [
             test "fill adds missing keys with their value and keeps existing ones" {
-                let mine =
-                    JsonValue.Parse """{"a": "mine", "n": {"x": 1}, "arr": [], "objs": [{"p": 1}]}"""
+                let mine = parse """{"a": "mine", "n": {"x": 1}, "arr": [], "objs": [{"p": 1}]}"""
 
                 let theirs =
-                    JsonValue.Parse """{"a": "theirs", "b": "new", "n": {"y": 2}, "arr": ["v"], "objs": [{"q": 2}]}"""
+                    parse """{"a": "theirs", "b": "new", "n": {"y": 2}, "arr": ["v"], "objs": [{"q": 2}]}"""
 
                 let filled = Export.fill mine theirs
 
-                Expect.equal
-                    filled
-                    (JsonValue.Parse
-                        """{"a": "mine", "n": {"x": 1, "y": 2}, "arr": ["v"], "objs": [{"p": 1, "q": 2}], "b": "new"}""")
-                    ""
+                let expected =
+                    parse
+                        """{"a": "mine", "n": {"x": 1, "y": 2}, "arr": ["v"], "objs": [{"p": 1, "q": 2}], "b": "new"}"""
+
+                Expect.isTrue (JsonNode.DeepEquals(filled, expected)) $"filled: {JsonWriter.toText filled}"
+
+                Expect.isTrue
+                    (JsonNode.DeepEquals(mine, parse """{"a": "mine", "n": {"x": 1}, "arr": [], "objs": [{"p": 1}]}"""))
+                    "inputs untouched"
 
                 Expect.isTrue (Set.isSubset (paths theirs) (paths filled)) "every key of theirs exists after filling"
             }
@@ -62,15 +71,15 @@ let tests =
             test "diff document lists missing keys per side" {
                 match wrongOutput () with
                 | Compared [ comparison ] ->
-                    let document: JsonValue = Export.diffDocument comparison
+                    let document = Export.diffDocument comparison
 
                     let strings (name: string) =
-                        (document.GetProperty name).AsArray()
-                        |> Array.map (fun v -> v.AsString())
-                        |> List.ofArray
+                        match document.[name] with
+                        | :? JsonArray as items -> items |> Seq.map valueOf<string> |> List.ofSeq
+                        | other -> failtest $"%A{other}"
 
                     Expect.equal (Export.diffFileName comparison) "ko_vs_en.diff.json" ""
-                    Expect.isFalse ((document.GetProperty "same").AsBoolean()) ""
+                    Expect.isFalse (valueOf<bool> document.["same"]) ""
                     Expect.equal (strings "missingInTarget") [ ":nested:key"; ":newKey"; ":newKey2" ] ""
                     Expect.equal (strings "missingInSource") [ ":nested:key2" ] ""
                 | other -> failtest $"%A{other}"
@@ -108,7 +117,7 @@ let tests =
                     | Error e -> failtest $"%A{e}"
 
                     let filled name =
-                        JsonValue.Parse(File.ReadAllText(Path.Combine(directory, name)))
+                        parse (File.ReadAllText(Path.Combine(directory, name)))
 
                     Expect.equal (paths (filled "ko.filled.json")) (paths (filled "en.filled.json")) "same keys"
 
