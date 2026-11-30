@@ -39,6 +39,18 @@ options :
 `-g` compares the source with every other `*.json` file in the same directory (generated `*.diff.json` / `*.filled.json` files are ignored).
 `-o` and `--f` still run when `--s` fails, so CI can upload the diff and the filled files.
 
+### Exit codes
+
+| code | meaning |
+|---|---|
+| 0 | success (with differing keys too, unless `--s` is given) |
+| 1 | check failed: keys differ under `--s`, or keys break the `-c` convention |
+| 2 | invalid command line |
+| 3 | file problem: missing/unreadable file, invalid JSON, write failure |
+| 70 | unexpected internal error |
+
+When several failures happen at once, the highest code is returned.
+
 ## Development
 
 Requires the .NET 10 SDK or newer (see `global.json`).

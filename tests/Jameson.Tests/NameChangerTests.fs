@@ -82,81 +82,9 @@ let Test_SingleStringSnakeCase_Pascal =
 let Test_SingleStringSnakeCase_Snake =
     snakeSingleStringTest "snake_this" "snake_this"
 
-let pathTestGen convention =
-    stringTestRunner (pathConvention convention)
-
-let testUpper runner = runner "MATCHTHIS:A:SOMETHINGTHIS:B"
-let testLower runner = runner "matchthis:a:somethingthis:b"
-let testCamel runner = runner "matchThis:a:somethingThis:b"
-let testPascal runner = runner "MatchThis:A:SomethingThis:B"
-let testSnake runner = runner "match_this:a:something_this:b"
-
-let camelPathTest = pathTestGen (HeadCharConventionType CamelCase)
-let Test_PathCamelCase_Upper = testUpper camelPathTest "mATCHTHIS:a:sOMETHINGTHIS:b"
-let Test_PathCamelCase_Lower = testLower camelPathTest "matchthis:a:somethingthis:b"
-let Test_PathCamelCase_Camel = testCamel camelPathTest "matchThis:a:somethingThis:b"
-
-let Test_PathCamelCase_Pascal =
-    testPascal camelPathTest "matchThis:a:somethingThis:b"
-
-let Test_PathCamelCase_Snake = testSnake camelPathTest "matchThis:a:somethingThis:b"
-
-let pascalPathTest = pathTestGen (HeadCharConventionType PascalCase)
-
-let Test_PathPascalCase_Upper =
-    testUpper pascalPathTest "MATCHTHIS:A:SOMETHINGTHIS:B"
-
-let Test_PathPascalCase_Lower =
-    testLower pascalPathTest "Matchthis:A:Somethingthis:B"
-
-let Test_PathPascalCase_Camel =
-    testCamel pascalPathTest "MatchThis:A:SomethingThis:B"
-
-let Test_PathPascalCase_Pascal =
-    testPascal pascalPathTest "MatchThis:A:SomethingThis:B"
-
-let Test_PathPascalCase_Snake =
-    testSnake pascalPathTest "MatchThis:A:SomethingThis:B"
-
-let lowerPathTest = pathTestGen (SimpleConventionType LowerCase)
-let Test_PathLowerCase_Upper = testUpper lowerPathTest "matchthis:a:somethingthis:b"
-let Test_PathLowerCase_Lower = testLower lowerPathTest "matchthis:a:somethingthis:b"
-let Test_PathLowerCase_Camel = testCamel lowerPathTest "matchthis:a:somethingthis:b"
-
-let Test_PathLowerCase_Pascal =
-    testPascal lowerPathTest "matchthis:a:somethingthis:b"
-
-let Test_PathLowerCase_Snake = testSnake lowerPathTest "matchthis:a:somethingthis:b"
-
-let upperPathTest = pathTestGen (SimpleConventionType UpperCase)
-let Test_PathUpperCase_Upper = testUpper upperPathTest "MATCHTHIS:A:SOMETHINGTHIS:B"
-let Test_PathUpperCase_Lower = testLower upperPathTest "MATCHTHIS:A:SOMETHINGTHIS:B"
-let Test_PathUpperCase_Camel = testCamel upperPathTest "MATCHTHIS:A:SOMETHINGTHIS:B"
-
-let Test_PathUpperCase_Pascal =
-    testPascal upperPathTest "MATCHTHIS:A:SOMETHINGTHIS:B"
-
-let Test_PathUpperCase_Snake = testSnake upperPathTest "MATCHTHIS:A:SOMETHINGTHIS:B"
-
-let snakePathTest = pathTestGen (ComplexConventionType SnakeCase)
-
-let Test_PathSnakeCase_Upper =
-    testUpper snakePathTest "m_a_t_c_h_t_h_i_s:a:s_o_m_e_t_h_i_n_g_t_h_i_s:b"
-
-let Test_PathSnakeCase_Lower = testLower snakePathTest "matchthis:a:somethingthis:b"
-
-let Test_PathSnakeCase_Camel =
-    testCamel snakePathTest "match_this:a:something_this:b"
-
-let Test_PathSnakeCase_Pascal =
-    testPascal snakePathTest "match_this:a:something_this:b"
-
-let Test_PathSnakeCase_Snake =
-    testSnake snakePathTest "match_this:a:something_this:b"
-
-let Test_PathLeadingColon_Camel () =
-    // Paths produced by JsonParser start with ':' (empty first segment).
-    Expect.equal (pathConvention (HeadCharConventionType CamelCase) ":nested:snake_key") ":nested:snakeKey" ""
+let Test_EmptyString_Camel () =
+    // Empty segments come from leading/trailing/double underscores and must not crash.
+    Expect.equal (setNameConvention (HeadCharConventionType CamelCase) "") "" ""
 
 let Test_DoubleUnderscore_Pascal () =
     Expect.equal (setNameConvention (HeadCharConventionType PascalCase) "_a__b_") "AB" ""
@@ -175,7 +103,7 @@ let tests =
     testList
         "NameChanger"
         [
-            testCase "Test_PathLeadingColon_Camel" Test_PathLeadingColon_Camel
+            testCase "Test_EmptyString_Camel" Test_EmptyString_Camel
             testCase "Test_DoubleUnderscore_Pascal" Test_DoubleUnderscore_Pascal
             testCase "Test_ConventionViolations" Test_ConventionViolations
             testCase "Test_SingleStringCamelCase_Upper" Test_SingleStringCamelCase_Upper
@@ -203,29 +131,4 @@ let tests =
             testCase "Test_SingleStringSnakeCase_Camel" Test_SingleStringSnakeCase_Camel
             testCase "Test_SingleStringSnakeCase_Pascal" Test_SingleStringSnakeCase_Pascal
             testCase "Test_SingleStringSnakeCase_Snake" Test_SingleStringSnakeCase_Snake
-            testCase "Test_PathCamelCase_Upper" Test_PathCamelCase_Upper
-            testCase "Test_PathCamelCase_Lower" Test_PathCamelCase_Lower
-            testCase "Test_PathCamelCase_Camel" Test_PathCamelCase_Camel
-            testCase "Test_PathCamelCase_Pascal" Test_PathCamelCase_Pascal
-            testCase "Test_PathCamelCase_Snake" Test_PathCamelCase_Snake
-            testCase "Test_PathPascalCase_Upper" Test_PathPascalCase_Upper
-            testCase "Test_PathPascalCase_Lower" Test_PathPascalCase_Lower
-            testCase "Test_PathPascalCase_Camel" Test_PathPascalCase_Camel
-            testCase "Test_PathPascalCase_Pascal" Test_PathPascalCase_Pascal
-            testCase "Test_PathPascalCase_Snake" Test_PathPascalCase_Snake
-            testCase "Test_PathLowerCase_Upper" Test_PathLowerCase_Upper
-            testCase "Test_PathLowerCase_Lower" Test_PathLowerCase_Lower
-            testCase "Test_PathLowerCase_Camel" Test_PathLowerCase_Camel
-            testCase "Test_PathLowerCase_Pascal" Test_PathLowerCase_Pascal
-            testCase "Test_PathLowerCase_Snake" Test_PathLowerCase_Snake
-            testCase "Test_PathUpperCase_Upper" Test_PathUpperCase_Upper
-            testCase "Test_PathUpperCase_Lower" Test_PathUpperCase_Lower
-            testCase "Test_PathUpperCase_Camel" Test_PathUpperCase_Camel
-            testCase "Test_PathUpperCase_Pascal" Test_PathUpperCase_Pascal
-            testCase "Test_PathUpperCase_Snake" Test_PathUpperCase_Snake
-            testCase "Test_PathSnakeCase_Upper" Test_PathSnakeCase_Upper
-            testCase "Test_PathSnakeCase_Lower" Test_PathSnakeCase_Lower
-            testCase "Test_PathSnakeCase_Camel" Test_PathSnakeCase_Camel
-            testCase "Test_PathSnakeCase_Pascal" Test_PathSnakeCase_Pascal
-            testCase "Test_PathSnakeCase_Snake" Test_PathSnakeCase_Snake
         ]

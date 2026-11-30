@@ -52,10 +52,6 @@ let setNameConvention namingConventionType (value: string) : string =
     | HeadCharConventionType convention -> headCharConvention convention value
     | ComplexConventionType convention -> complexConvention convention value
 
-let pathConvention targetNamingConvention (path: string) : string =
-    (":", path.Split(":") |> Seq.map (setNameConvention targetNamingConvention))
-    |> String.Join
-
 /// Paths of every key in `fileKeySet` that would change when converted to `convention`.
 let conventionViolations (convention: CheckConventionType) (fileKeySet: FileKeySet) : string list =
     fileKeySet

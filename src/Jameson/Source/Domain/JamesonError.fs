@@ -66,7 +66,28 @@ module JamesonError =
             $"keys not following {convention} in {filename} :{pathLines}"
         | JamesonError.Unexpected reason -> $"unexpected error : {reason}"
 
-    let errorCode (_: JamesonError) : int = 1
+    /// Exit codes by category, so scripts can tell a failed check from a misuse of the tool:
+    /// 1 = keys/conventions don't match, 2 = invalid command line, 3 = file problem, 70 = bug.
+    /// The match is exhaustive on purpose: a new error case must choose its category.
+    let errorCode (error: JamesonError) : int =
+        match error with
+        | JamesonError.NotSame _
+        | JamesonError.ConventionViolation _ -> 1
+        | JamesonError.NoArgument
+        | JamesonError.MissingCommand
+        | JamesonError.MultipleCommands
+        | JamesonError.InvalidArgument _
+        | JamesonError.InsufficientPathArgument
+        | JamesonError.MissingCheckConventionType
+        | JamesonError.InvalidCheckConventionType _
+        | JamesonError.OptionNotApplicable _ -> 2
+        | JamesonError.FileNotFound _
+        | JamesonError.InvalidPathType _
+        | JamesonError.NoCompareTarget _
+        | JamesonError.FileAccessFailed _
+        | JamesonError.FileWriteFailed _
+        | JamesonError.InvalidJson _ -> 3
+        | JamesonError.Unexpected _ -> 70
 
     /// The diff that explains the failure, if any.
     let diff (error: JamesonError) : DiffFile option =

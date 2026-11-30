@@ -73,13 +73,13 @@ let private printOutcome show indent typeName (message: string) (errorCode: int)
 /// Print a success and return its exit code.
 let printJamesonResult show indent (success: JamesonSuccess) : int =
     let errorCode = JamesonSuccess.errorCode success
-    printOutcome show indent "JamseonResult" (JamesonSuccess.message success) errorCode
+    printOutcome show indent "JamesonResult" (JamesonSuccess.message success) errorCode
     errorCode
 
 /// Print a failure (with the diff that explains it, if any) and return its exit code.
 let printJamesonFail show indent (error: JamesonError) : int =
     let errorCode = JamesonError.errorCode error
-    printOutcome show indent "JamseonFail" (JamesonError.message error) errorCode
+    printOutcome show indent "JamesonFail" (JamesonError.message error) errorCode
 
     match JamesonError.diff error with
     | Some diffFile -> printDiffFile show (EmptyChild :: indent) diffFile
@@ -87,7 +87,7 @@ let printJamesonFail show indent (error: JamesonError) : int =
 
     errorCode
 
-/// Print every failure and return the highest exit code.
+/// Print every failure and return the highest exit code (a file problem outranks a failed check).
 let printJamesonFails show indent (errors: JamesonError list) : int =
     errors |> List.map (printJamesonFail show indent) |> List.fold max 0
 
