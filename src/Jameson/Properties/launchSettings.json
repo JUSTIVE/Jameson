@@ -1,0 +1,29 @@
+{
+  "profiles": {
+    "Good": {
+      "commandName": "Project",
+      "commandLineArgs": "-t ../../example/Good/ko.json ../../example/Good/en.json",
+      "workingDirectory": "$(ProjectDir)"
+    },
+    "Wrong": {
+      "commandName": "Project",
+      "commandLineArgs": "-t ../../example/Wrong/ko.json ../../example/Wrong/en.json --s",
+      "workingDirectory": "$(ProjectDir)"
+    },
+    "GoodNested": {
+      "commandName": "Project",
+      "commandLineArgs": "-t ../../example/GoodNested/ko.json ../../example/GoodNested/en.json",
+      "workingDirectory": "$(ProjectDir)"
+    },
+    "InvalidRunner": {
+      "commandName": "Project",
+      "commandLineArgs": "-c",
+      "workingDirectory": "$(ProjectDir)"
+    },
+    "NamingConvention": {
+      "commandName": "Project",
+      "commandLineArgs": "-t ../../example/GoodNested/ko.json ../../example/GoodNested/en.json -c camel",
+      "workingDirectory": "$(ProjectDir)"
+    }
+  }
+}

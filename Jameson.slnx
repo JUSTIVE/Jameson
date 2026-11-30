@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Jameson/Jameson.fsproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Jameson.Tests/Jameson.Tests.fsproj" />
+  </Folder>
+</Solution>

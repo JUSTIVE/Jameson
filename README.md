@@ -9,8 +9,17 @@
 are they same JSON files?
 
 Jameson is yet-another JSON key comparing/validate tool.  
-Runs on .Net Core which means runs on major OS platforms as well.  
+Runs on .NET 10, which means it runs on all major OS platforms.  
 Jameson compares only keys, usually for validating i18n files
+
+## Install
+
+Jameson is packaged as a [.NET tool](https://learn.microsoft.com/dotnet/core/tools/global-tools).
+
+```bash
+dotnet pack src/Jameson/Jameson.fsproj -c Release -o artifacts
+dotnet tool install --global --add-source ./artifacts Jameson
+```
 
 ## Usage
 
@@ -26,3 +35,21 @@ options :
 |--v|show log verbosely|✅|
 |--h|show help|✅|
 |--f|auto generate missing keys|🚫|
+
+## Development
+
+Requires the .NET 10 SDK or newer (see `global.json`).
+
+```bash
+dotnet tool restore             # installs Fantomas
+dotnet build Jameson.slnx
+dotnet test Jameson.slnx        # Expecto tests in tests/Jameson.Tests
+dotnet fantomas src tests       # format code
+dotnet run --project src/Jameson -- -t example/Wrong/ko.json example/Wrong/en.json --s
+```
+
+| Path | Description |
+|---|---|
+| `src/Jameson` | CLI application |
+| `tests/Jameson.Tests` | Unit & integration tests (Expecto) |
+| `example` | Sample i18n JSON files |
