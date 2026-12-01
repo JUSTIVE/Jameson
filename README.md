@@ -14,12 +14,21 @@ Jameson compares only keys, usually for validating i18n files
 
 ## Install
 
-Jameson is packaged as a [.NET tool](https://learn.microsoft.com/dotnet/core/tools/global-tools).
+Jameson is packaged as a [.NET tool](https://learn.microsoft.com/dotnet/core/tools/global-tools) that runs as
+[Native AOT](https://learn.microsoft.com/dotnet/core/tools/rid-specific-tools) on osx-arm64, osx-x64, linux-x64,
+linux-arm64 and win-x64 (no JIT, ~5 ms start-up), with a framework-dependent fallback (`any`) everywhere else.
+Installing needs the .NET 10 SDK or later.
 
 ```bash
+# The pointer package plus the native packages this OS can build (on macOS: osx-arm64 and osx-x64) ...
 dotnet pack src/Jameson/Jameson.fsproj -c Release -o artifacts
+# ... and the framework-dependent fallback.
+dotnet pack src/Jameson/Jameson.fsproj -c Release -o artifacts -r any -p:PublishAot=false
 dotnet tool install --global --add-source ./artifacts Jameson
 ```
+
+Native AOT cannot cross-compile between operating systems, so CI builds each native package on its own runner
+(`dotnet pack -r <rid>`), installs the result on every platform, and collects all packages in the `nupkg` artifact.
 
 ## Usage
 
@@ -76,6 +85,8 @@ Jameson follows **Railway Oriented Programming**, **parse, don't validate** and 
 `bench/Jameson.Benchmarks` compares Jameson with System.Text.Json, FSharp.Data and Newtonsoft.Json key-set
 implementations and with the JsonDiffPatch.Net / SystemTextJson.JsonDiffPatch diff libraries.
 At 100,000 keys Jameson takes about 11.5 ms (8.5 ms end to end with parallel loading), down from 457 ms originally, and is faster than every library it is compared with. It reads JSON with its own simdjson-style bitmask scanner instead of `Utf8JsonReader`.
+As a command (process start-up included), comparing two 100,000-key files takes about 16 ms and listing all keys
+with `-w` about 34 ms with the Native AOT tool, against 100 ms and 505 ms before.
 See [bench/RESULTS.md](bench/RESULTS.md).
 
 ```bash

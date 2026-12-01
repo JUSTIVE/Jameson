@@ -8,9 +8,38 @@ let showPrint show action =
     | true -> action ()
     | false -> ()
 
-let initializeColor () = Console.ResetColor()
+/// Colours only reach a terminal; skipping the calls otherwise also keeps redirected output fast.
+let private colorsEnabled = not Console.IsOutputRedirected
 
-let private colorize color = Console.ForegroundColor <- color
+let initializeColor () =
+    if colorsEnabled then
+        Console.ResetColor()
+
+/// Run `body` with stdout buffered when it is redirected to a file or pipe. Console writes auto-flush, so
+/// printing many keys would otherwise cost a system call per fragment. Colours are only emitted to a terminal,
+/// which stays unbuffered so colour changes and text cannot get out of order.
+let withBufferedOutput (body: unit -> 'a) : 'a =
+    if Console.IsOutputRedirected then
+        let original = Console.Out
+
+        use buffered =
+            new IO.StreamWriter(Console.OpenStandardOutput(), Console.OutputEncoding, 1 <<< 16, AutoFlush = false)
+
+        Console.SetOut buffered
+
+        try
+            body ()
+        finally
+            buffered.Flush()
+            Console.SetOut original
+    else
+        body ()
+
+let private colorize color =
+    if colorsEnabled then
+        Console.ForegroundColor <- color
+
+let private write (text: string) = Console.Out.Write text
 
 let printLogo () =
     $"
@@ -25,7 +54,7 @@ let printLogo () =
     ,88P                                                        
 `?888P                                                         
 "
-    |> printfn "%s"
+    |> Console.Out.WriteLine
 
 let printIndentItem (indentItem: IndentItem) =
     match indentItem with
@@ -36,10 +65,10 @@ let printIndentItem (indentItem: IndentItem) =
         | OngoingChild -> "│   "
         | MidChild -> "├─  "
         | LastChild -> "└─  "
-        |> printf "%s"
+        |> write
 
         initializeColor ()
-    | EmptyChild -> printf "    "
+    | EmptyChild -> write "    "
     | NoneChild -> ()
 
 let printIndent (indent: Indent) =
@@ -61,9 +90,9 @@ let print show (indent: Indent) color newline content =
     if show then
         printIndent indent
         colorize color
-        printf $"{content}"
+        write (string content)
         initializeColor ()
-        if newline then printf "\n" else ()
+        if newline then write "\n" else ()
     else
         ()
 
@@ -88,4 +117,4 @@ let printType show indent typeName =
     print show indent ConsoleColor.White false $"Type Name : "
     print show [] ConsoleColor.DarkYellow true $"{typeName}"
 
-let printEmptyLine () = printfn ""
+let printEmptyLine () = Console.Out.WriteLine()

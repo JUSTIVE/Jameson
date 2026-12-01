@@ -16,7 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # x64: ubuntu, windows. arm64: macos, ubuntu-24.04-arm.
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@v4
@@ -46,12 +47,103 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: dotnet run --no-build --configuration Release --project bench/Jameson.Benchmarks -- --filter '*' --job dry --inProcess
 
-      - name: Pack dotnet tool
-        if: matrix.os == 'ubuntu-latest'
-        run: dotnet pack src/Jameson/Jameson.fsproj --no-build --configuration Release --output artifacts
+  # Native AOT can only target the OS it runs on, so each package is built on its own runner. The pointer
+  # package (and both macOS packages) come from `dotnet pack` on macOS; `any` is the framework-dependent fallback.
+  pack:
+    name: Pack (${{ matrix.name }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: pointer-osx
+            os: macos-latest
+            args: ""
+          - name: linux-x64
+            os: ubuntu-latest
+            args: -r linux-x64
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            args: -r linux-arm64
+          - name: win-x64
+            os: windows-latest
+            args: -r win-x64
+          - name: any
+            os: ubuntu-latest
+            args: -r any -p:PublishAot=false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Pack
+        run: dotnet pack src/Jameson/Jameson.fsproj --configuration Release --output artifacts ${{ matrix.args }}
 
       - uses: actions/upload-artifact@v4
-        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: nupkg-${{ matrix.name }}
+          path: artifacts/*.nupkg
+
+  # Install the tool from the packages above and run it: checks the right native package is picked per platform.
+  smoke:
+    name: Install & run (${{ matrix.os }})
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nupkg-*
+          path: feed
+          merge-multiple: true
+
+      - name: Install
+        shell: bash
+        run: |
+          ls feed
+          dotnet tool install Jameson --tool-path tools --add-source feed
+          ls tools/.store/jameson/*/
+
+      - name: Run
+        shell: bash
+        run: |
+          set +e
+          tools/jameson -t example/Wrong/ko.json example/Wrong/en.json --s > out.txt
+          code=$?
+          set -e
+          cat out.txt
+          test "$code" -eq 1
+          grep -q ':nested:key2' out.txt
+
+  # One artifact with every package, ready to push (RID packages first, the pointer package last).
+  packages:
+    name: Collect packages
+    needs: smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nupkg-*
+          path: artifacts
+          merge-multiple: true
+
+      - uses: actions/upload-artifact@v4
         with:
           name: nupkg
           path: artifacts/*.nupkg

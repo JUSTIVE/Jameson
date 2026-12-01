@@ -809,8 +809,70 @@ module KeySet =
     let entries (keys: KeySet) : KeyEntry list =
         keys.leaves.Values |> Seq.map (entryAt keys) |> byPath
 
+    /// Writes a key's path straight from the document's bytes (":" + escaped name per level) and decodes it
+    /// once, instead of decoding, escaping and concatenating every segment. ':' and '\' are ASCII and never part
+    /// of a multi-byte UTF-8 sequence, so escaping bytes is the same as escaping characters.
+    type private PathWriter(keys: KeySet) =
+        let mutable buffer = Array.zeroCreate<byte> 256
+        let mutable length = 0
+        let chain = ResizeArray<int>(16)
+
+        member private _.Segment(name: ReadOnlySpan<byte>) =
+            if length + 1 + 2 * name.Length > buffer.Length then
+                Array.Resize(&buffer, max (buffer.Length * 2) (length + 1 + 2 * name.Length))
+
+            buffer.[length] <- ':'B
+            length <- length + 1
+
+            for i in 0 .. name.Length - 1 do
+                let b = name.[i]
+
+                if b = ':'B || b = '\\'B then
+                    buffer.[length] <- '\\'B
+                    length <- length + 1
+
+                buffer.[length] <- b
+                length <- length + 1
+
+        /// The path of a leaf, or null when a segment had JSON escapes (those keep the decoded-string route).
+        member this.TryPath(leafNode: int) : string | null =
+            length <- 0
+            chain.Clear()
+            let mutable index = leafNode
+            let mutable plain = true
+
+            while plain && index >= 0 do
+                let node = keys.nodes.[index]
+                plain <- isNull node.escapedName
+                chain.Add index
+                index <- node.parent
+
+            if not plain then
+                null
+            else
+                let utf8 = keys.utf8.Span
+
+                for i in chain.Count - 1 .. -1 .. 0 do
+                    let node = keys.nodes.[chain.[i]]
+                    this.Segment(utf8.Slice(node.nameStart, node.nameLength))
+
+                Encoding.UTF8.GetString(buffer, 0, length)
+
     let sortedPaths (keys: KeySet) : string list =
-        entries keys |> List.map (fun entry -> entry.path)
+        let writer = PathWriter keys
+        let paths = Array.zeroCreate<string> keys.leaves.Count
+        let mutable i = 0
+
+        for node in keys.leaves.Values do
+            paths.[i] <-
+                match writer.TryPath node with
+                | null -> (entryAt keys node).path
+                | path -> path
+
+            i <- i + 1
+
+        Array.Sort(paths, StringComparer.Ordinal)
+        List.ofArray paths
 
     /// Keys of `theirs` that `mine` lacks, sorted by path. Only these paths are materialised.
     let missingFrom (mine: KeySet) (theirs: KeySet) : KeyEntry list =

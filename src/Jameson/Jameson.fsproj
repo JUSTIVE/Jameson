@@ -10,6 +10,18 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>jameson</ToolCommandName>
+    <!-- Ship as Native AOT: start-up drops from ~50 ms (runtime + JIT) to ~4 ms. `dotnet pack` makes the pointer
+         package, `dotnet pack -r <rid>` one native package per RID (built on that RID's OS), and
+         `dotnet pack -r any -p:PublishAot=false` a framework-dependent fallback for every other platform. -->
+    <PublishAot>true</PublishAot>
+    <RuntimeIdentifiers>osx-arm64;osx-x64;linux-x64;linux-arm64;win-x64</RuntimeIdentifiers>
+    <ToolPackageRuntimeIdentifiers>$(RuntimeIdentifiers);any</ToolPackageRuntimeIdentifiers>
+    <!-- A short-lived CLI gains nothing from a background GC thread, and starting one costs ~6 ms. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <!-- Keep native debug symbols (.dSYM/.pdb/.dbg) out of the tool packages. -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <!-- FSharp.Core's reflection-based `%A` printing is not AOT-safe; Jameson never uses it. -->
+    <NoWarn>$(NoWarn);IL2104;IL3053</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
