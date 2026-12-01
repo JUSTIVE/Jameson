@@ -7,6 +7,7 @@ open System.IO.Hashing
 open System.Text
 open System.Buffers
 open System.Numerics
+open System.Runtime.CompilerServices
 open System.Runtime.Intrinsics
 open System.Runtime.Intrinsics.Arm
 open System.Text.Json
@@ -316,6 +317,7 @@ module KeySet =
             XxHash3.HashToUInt64(name, int64 parent)
 
         /// Path of the value being read: the document root, the enclosing array, or the pending property.
+        [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
         member private _.ValuePath() : struct (uint64 * int) =
             if depth = 0 then
                 struct (rootHash, -1)
@@ -340,16 +342,19 @@ module KeySet =
             isEmpty.[depth] <- true
             depth <- depth + 1
 
+        [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
         member _.Pop() =
             depth <- depth - 1
 
             if isEmpty.[depth] then
                 leaves.TryAdd(hashes.[depth], nodeOfFrame.[depth]) |> ignore
 
+        [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
         member this.Leaf() =
             let struct (hash, node) = this.ValuePath()
             leaves.TryAdd(hash, node) |> ignore
 
+        [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
         member this.Property(start: int, name: ReadOnlySpan<byte>, escapedName: string | null) =
             let frame = depth - 1
             isEmpty.[frame] <- false
@@ -483,6 +488,7 @@ module KeySet =
     type private Bits =
         /// Pack four 16-byte compare results (each byte 0x00 or 0xFF) into 64 bits. On ARM this is simdjson's
         /// weight-and-pairwise-add, since NEON has no single-instruction movemask.
+        [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
         static member Pack(a: Vector128<byte>, b: Vector128<byte>, c: Vector128<byte>, d: Vector128<byte>) : uint64 =
             if AdvSimd.Arm64.IsSupported then
                 // Bit weights 1, 2, 4 .. 128 in each half. A constant, so it stays in a register (a static
@@ -498,6 +504,7 @@ module KeySet =
                 ||| (uint64 (c.ExtractMostSignificantBits()) <<< 32)
                 ||| (uint64 (d.ExtractMostSignificantBits()) <<< 48)
 
+        [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
         static member Equal(v0, v1, v2, v3, value: byte) =
             let x = Vector128.Create value
 
@@ -508,12 +515,14 @@ module KeySet =
                 Vector128.Equals(v3, x)
             )
 
+        [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
         static member IsSpace(v: Vector128<byte>) =
             Vector128.Equals(v, Vector128.Create ' 'B)
             ||| Vector128.Equals(v, Vector128.Create '\n'B)
             ||| Vector128.Equals(v, Vector128.Create '\r'B)
             ||| Vector128.Equals(v, Vector128.Create '\t'B)
 
+        [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
         static member IsOperator(v: Vector128<byte>) =
             // '[' | 0x20 = '{' and ']' | 0x20 = '}', so two compares find all four brackets.
             let folded = v ||| Vector128.Create 0x20uy
@@ -523,9 +532,11 @@ module KeySet =
             ||| Vector128.Equals(v, Vector128.Create ':'B)
             ||| Vector128.Equals(v, Vector128.Create ','B)
 
+        [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
         static member IsControl(v: Vector128<byte>) =
             Vector128.LessThan(v, Vector128.Create 0x20uy)
 
+        [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
         static member Classify(block: ReadOnlySpan<byte>) : Classes =
             let v0 = Vector128.Create<byte>(block.Slice(0, 16))
             let v1 = Vector128.Create<byte>(block.Slice(16, 16))
@@ -542,6 +553,7 @@ module KeySet =
             }
 
         /// Bit k = XOR of bits 0..k: turns quote positions into "inside a string" ranges.
+        [<MethodImpl(MethodImplOptions.AggressiveInlining)>]
         static member PrefixXor(x: uint64) =
             let x = x ^^^ (x <<< 1)
             let x = x ^^^ (x <<< 2)
