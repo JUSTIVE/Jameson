@@ -14,6 +14,8 @@
          package, `dotnet pack -r <rid>` one native package per RID (built on that RID's OS), and
          `dotnet pack -r any -p:PublishAot=false` a framework-dependent fallback for every other platform. -->
     <PublishAot>true</PublishAot>
+    <!-- Measured: ~1-2 ms (7-15%) faster on 100k-key files than the default size/speed balance, +100 KB binary. -->
+    <OptimizationPreference>Speed</OptimizationPreference>
     <RuntimeIdentifiers>osx-arm64;osx-x64;linux-x64;linux-arm64;win-x64</RuntimeIdentifiers>
     <ToolPackageRuntimeIdentifiers>$(RuntimeIdentifiers);any</ToolPackageRuntimeIdentifiers>
     <!-- A short-lived CLI gains nothing from a background GC thread, and starting one costs ~6 ms. -->
