@@ -15,7 +15,6 @@ than the base by more than --threshold percent.
 import argparse
 import os
 import re
-import statistics
 import subprocess
 import sys
 
@@ -41,10 +40,15 @@ def count(binary: str, args: list[str]) -> int:
 
 
 def measure(binary: str, args: list[str], runs: int) -> tuple[int, float]:
-    """Median instruction count and the spread between runs, in percent."""
+    """Lowest instruction count over the runs, and the spread between runs in percent.
+
+    Valgrind runs one thread at a time, so time a thread spends spin-waiting for another (e.g. on a Task) shows
+    up as extra instructions that vary between runs. That noise only ever adds, so the minimum is the count of
+    the work itself.
+    """
     counts = [count(binary, args) for _ in range(runs)]
-    median = int(statistics.median(counts))
-    return median, (max(counts) - min(counts)) * 100 / median
+    lowest = min(counts)
+    return lowest, (max(counts) - lowest) * 100 / lowest
 
 
 def main() -> int:
@@ -52,11 +56,11 @@ def main() -> int:
     parser.add_argument("--data", required=True)
     parser.add_argument("--head", required=True)
     parser.add_argument("--base")
-    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--threshold", type=float, default=5.0)
     options = parser.parse_args()
 
-    lines = ["### Instructions executed (cachegrind, Native AOT linux-x64)", ""]
+    lines = ["### Instructions executed (cachegrind, Native AOT linux-x64, lowest of the runs)", ""]
     if options.base:
         lines += ["| Scenario | Base | This commit | Change | Spread |", "|---|---:|---:|---:|---:|"]
     else:
