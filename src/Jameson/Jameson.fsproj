@@ -52,6 +52,12 @@
     <Compile Include="Program.fs" />
   </ItemGroup>
 
+  <!-- .NET links every Native AOT binary on macOS against Foundation, CryptoKit, Network, Security, GSS, ICU and
+       the Swift runtime; loading them costs ~0.9 ms of a 3.6 ms start. Drop the ones nothing references. -->
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <LinkerArg Include="-Wl,-dead_strip_dylibs" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="System.IO.Hashing" />
   </ItemGroup>

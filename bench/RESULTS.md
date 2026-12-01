@@ -217,6 +217,26 @@ Native AOT 빌드를 300번 반복 실행시켜 Instruments Time Profiler로 프
 | `"이름":"값",` 빠른 경로 (분기 줄이기) | 매핑 대비 -1% | 효과가 작아 적용 안 함 |
 | 닫는 따옴표만 방문, 니블 표 분류, 직접 만든 해시 테이블 | | 앞 라운드에서 효과 없음 |
 
+### 바닥까지의 거리
+
+10배를 더 줄일 수 있는지 확인하려고, 같은 머신에서 아무 일도 하지 않는 프로그램들과 비교했습니다(15회 중앙값).
+
+| 프로그램 | 실행 시간 | 명령어 수 |
+|---|---:|---:|
+| C hello world (macOS 프로세스 생성의 바닥) | 1.9 ms | 11.7M |
+| C + CoreFoundation/ICU/objc 링크만 | 2.7 ms | 21.5M |
+| **Jameson, 키 1천 개 비교** | **3.8 ms** | 39.5M |
+| C: 두 파일(14.6 MB)을 두 스레드로 읽고 `memchr`로 따옴표만 찾기 | 5.4 ms | |
+| **Jameson, 키 10만 개 비교** | **10.2 ms** | 212M |
+
+- 작은 파일은 프로세스 생성의 바닥의 2배, 큰 파일은 "읽고 따옴표만 찾는" C 프로그램의 2배입니다. JSON 문법 검사,
+  키 경로 해시, 양방향 비교를 모두 공짜로 한다고 해도 2배가 한계라서, 10배는 물리적으로 불가능합니다.
+- 키 1천 개 실행을 프로파일하면 Jameson 프로세스 시간의 약 62%가 macOS 동적 로더(dyld) 안입니다: 라이브러리 로드,
+  심볼 바인딩, `libSystem`·Objective-C 런타임 초기화.
+- .NET은 macOS용 Native AOT 바이너리에 Swift 런타임, CryptoKit, Network, Security, GSS, ICU를 항상 링크합니다.
+  `-dead_strip_dylibs`로 참조하지 않는 여섯 개를 뺐습니다(시작 36.06M → 35.47M 명령어, -1.6%). CoreFoundation,
+  Foundation, objc는 .NET 런타임이 실제로 써서 남습니다.
+
 로컬: `bench/count.sh -- <명령>` (macOS `/usr/bin/time -l`, Linux `perf stat`).
 CI: `.github/workflows/instructions.yml`이 cachegrind로 이번 커밋과 비교 대상 커밋을 세어 5% 넘게 늘면 실패합니다.
 
