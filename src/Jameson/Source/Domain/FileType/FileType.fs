@@ -294,8 +294,8 @@ module KeySet =
     /// Mutable state of one streaming pass. One frame per open container: its path hash, its last node,
     /// whether it is an array and whether anything was seen inside it.
     type private Walker(capacity: int) =
-        let nodes = ResizeArray<PathNode>(max 16 (capacity / 32))
-        let leaves = Dictionary<uint64, int>(max 16 (capacity / 48))
+        let nodes = ResizeArray<PathNode>(max 16 (capacity / 64))
+        let leaves = Dictionary<uint64, int>(max 16 (capacity / 64))
         let mutable hashes = Array.zeroCreate<uint64> 64
         let mutable nodeOfFrame = Array.zeroCreate<int> 64
         let mutable isArray = Array.zeroCreate<bool> 64
@@ -481,15 +481,13 @@ module KeySet =
         }
 
     type private Bits =
-        /// Bit weights 1, 2, 4 .. 128 for each half of a vector, used to pack compare results on ARM.
-        static member val private Weights =
-            Vector128.Create(1uy, 2uy, 4uy, 8uy, 16uy, 32uy, 64uy, 128uy, 1uy, 2uy, 4uy, 8uy, 16uy, 32uy, 64uy, 128uy)
-
         /// Pack four 16-byte compare results (each byte 0x00 or 0xFF) into 64 bits. On ARM this is simdjson's
         /// weight-and-pairwise-add, since NEON has no single-instruction movemask.
         static member Pack(a: Vector128<byte>, b: Vector128<byte>, c: Vector128<byte>, d: Vector128<byte>) : uint64 =
             if AdvSimd.Arm64.IsSupported then
-                let w = Bits.Weights
+                // Bit weights 1, 2, 4 .. 128 in each half. A constant, so it stays in a register (a static
+                // property here was 12% of the profile under Native AOT).
+                let w = Vector128.Create(0x8040201008040201UL).AsByte()
                 let ab = AdvSimd.Arm64.AddPairwise(a &&& w, b &&& w)
                 let cd = AdvSimd.Arm64.AddPairwise(c &&& w, d &&& w)
                 let abcd = AdvSimd.Arm64.AddPairwise(ab, cd)
@@ -677,7 +675,16 @@ module KeySet =
                         if expect = NameOrClose then
                             let name = utf8.Slice(stringStart + 1, at - stringStart - 1)
 
-                            if name.Contains '\\'B then
+                            // Escapes are rare: answer from this block's backslash mask when the whole name is in it.
+                            let escaped =
+                                if stringStart >= blockStart then
+                                    let after = (1UL <<< (stringStart - blockStart + 1)) - 1UL
+                                    let before = (1UL <<< (at - blockStart)) - 1UL
+                                    c.backslash &&& before &&& ~~~after <> 0UL
+                                else
+                                    name.Contains '\\'B
+
+                            if escaped then
                                 let decoded = Scan.Unescape(utf8.Slice(stringStart, at - stringStart + 1))
                                 walker.Property(0, ReadOnlySpan(Encoding.UTF8.GetBytes decoded), decoded)
                             else
