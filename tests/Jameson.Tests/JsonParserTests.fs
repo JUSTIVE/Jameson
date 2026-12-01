@@ -107,6 +107,27 @@ let tests =
                 | Error reason -> Expect.stringContains reason "column 308" reason
                 | Ok _ -> failtest "accepted invalid json"
             }
+            test "large key sets come back in exact ordinal order (parallel sort)" {
+                let random = System.Random 7
+                let alphabet = "aAzZ09_-.:!~ 한글é"
+
+                let name () =
+                    System.String(Array.init (random.Next(1, 8)) (fun _ -> alphabet.[random.Next alphabet.Length]))
+
+                let entries =
+                    [ for i in 0..39999 -> $"\"{name ()}{i}\": {{\"{name ()}\": {i}}}" ]
+                    |> String.concat ","
+
+                let paths = FileType.KeySet.sortedPaths (keysOf ("{" + entries + "}"))
+
+                let expected =
+                    paths
+                    |> List.toArray
+                    |> Array.sortWith (fun a b -> System.String.CompareOrdinal(a, b))
+
+                Expect.equal paths.Length 40000 "every key"
+                Expect.sequenceEqual paths expected "ordinal order"
+            }
             test "segment order matters" {
                 Expect.notEqual (keysOf """{"a": {"b": 1}}""") (keysOf """{"b": {"a": 1}}""") ""
             }

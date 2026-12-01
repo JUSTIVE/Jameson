@@ -125,18 +125,10 @@ type private PathNode =
         escapedName: string | null
     }
 
-/// Path hashes are already uniformly mixed, so their low 32 bits are a perfectly good bucket hash; this skips
-/// `UInt128.GetHashCode`'s extra mixing.
-[<Struct>]
-type private PathHashComparer =
-    interface IEqualityComparer<UInt128> with
-        member _.Equals(a: UInt128, b: UInt128) = a.Equals b
-        member _.GetHashCode(hash: UInt128) = int (uint64 hash)
-
 /// Every key of a document, unique by path. Only `KeySet.parse` can create one.
 ///
-/// Built in a single streaming pass over the UTF-8 bytes: each key is identified by a 128-bit hash of its
-/// segments (two XxHash3 lanes chained from the root), and its path is kept as a chain of `PathNode`s pointing into the document. Path strings are
+/// Built in a single streaming pass over the UTF-8 bytes: each key is identified by a 64-bit hash of its
+/// segments (XxHash3 of each name, seeded with its parent's hash), and its path is kept as a chain of `PathNode`s pointing into the document. Path strings are
 /// only materialised for the keys someone asks for (usually just the missing ones).
 [<CustomEquality; NoComparison>]
 type KeySet =
@@ -145,7 +137,7 @@ type KeySet =
             utf8: ReadOnlyMemory<byte>
             nodes: ResizeArray<PathNode>
             /// path hash -> index of the leaf's last `PathNode` (-1 for the document root)
-            leaves: Dictionary<UInt128, int>
+            leaves: Dictionary<uint64, int>
         }
 
     member this.Count = this.leaves.Count
@@ -162,10 +154,8 @@ type KeySet =
 module KeySet =
     exception private JsonSyntaxError of string
 
-    let private rootHash = UInt128.Zero
+    let private rootHash = 0UL
 
-    // An odd 128-bit constant (golden ratio), so multiplying by it is invertible.
-    let private hashMultiplier = UInt128(0x9E3779B97F4A7C15UL, 0xF39CC0605CEDC835UL)
 
     /// Bytes that end the fast skip inside a string: the closing quote, an escape, or a control character.
     let private stringStops =
@@ -305,8 +295,8 @@ module KeySet =
     /// whether it is an array and whether anything was seen inside it.
     type private Walker(capacity: int) =
         let nodes = ResizeArray<PathNode>(max 16 (capacity / 32))
-        let leaves = Dictionary<UInt128, int>(max 16 (capacity / 48), PathHashComparer())
-        let mutable hashes = Array.zeroCreate<UInt128> 64
+        let leaves = Dictionary<uint64, int>(max 16 (capacity / 48))
+        let mutable hashes = Array.zeroCreate<uint64> 64
         let mutable nodeOfFrame = Array.zeroCreate<int> 64
         let mutable isArray = Array.zeroCreate<bool> 64
         let mutable isEmpty = Array.zeroCreate<bool> 64
@@ -320,13 +310,13 @@ module KeySet =
         member _.Depth = depth
         member _.InArray = isArray.[depth - 1]
 
-        /// The name's 128-bit XxHash3, XOR-ed onto a multiply-rotate mix of the parent's hash. The mix is a
-        /// bijection, so different parents never cancel out and the order of segments matters.
-        static member private ChildHash(parent: UInt128, name: ReadOnlySpan<byte>) : UInt128 =
-            UInt128.RotateLeft(parent * hashMultiplier, 31) ^^^ XxHash128.HashToUInt128 name
+        /// XxHash3 of the name, seeded with the parent's hash, so a path's hash depends on every segment and their
+        /// order. 64 bits: two different keys among 100,000 collide with a probability of about 3e-10.
+        static member private ChildHash(parent: uint64, name: ReadOnlySpan<byte>) : uint64 =
+            XxHash3.HashToUInt64(name, int64 parent)
 
         /// Path of the value being read: the document root, the enclosing array, or the pending property.
-        member private _.ValuePath() : struct (UInt128 * int) =
+        member private _.ValuePath() : struct (uint64 * int) =
             if depth = 0 then
                 struct (rootHash, -1)
             elif isArray.[depth - 1] then
@@ -858,6 +848,79 @@ module KeySet =
 
                 Encoding.UTF8.GetString(buffer, 0, length)
 
+    /// Merge the sorted runs src[lo..mid) and src[mid..hi) into dst[lo..hi).
+    let private mergeRuns (src: string[]) (dst: string[]) lo mid hi =
+        let mutable left = lo
+        let mutable right = mid
+
+        for target in lo .. hi - 1 do
+            if
+                right >= hi
+                || (left < mid && String.CompareOrdinal(src.[left], src.[right]) <= 0)
+            then
+                dst.[target] <- src.[left]
+                left <- left + 1
+            else
+                dst.[target] <- src.[right]
+                right <- right + 1
+
+    /// Ordinal sort. Sorting 100,000 paths is most of `-w`, so large arrays are sorted in chunks on several cores
+    /// and merged pairwise (each round of merges also in parallel). The order is exactly `Array.Sort`'s.
+    let private sortOrdinal (paths: string[]) : string[] =
+        let chunks = min Environment.ProcessorCount 8
+
+        if paths.Length < 16384 || chunks < 2 then
+            Array.Sort(paths, StringComparer.Ordinal)
+            paths
+        else
+            let size = (paths.Length + chunks - 1) / chunks
+
+            let first =
+                Array.init chunks (fun c -> struct (c * size, min paths.Length ((c + 1) * size)))
+
+            Threading.Tasks.Parallel.For(
+                0,
+                chunks,
+                fun c ->
+                    let struct (lo, hi) = first.[c]
+                    Array.Sort(paths, lo, hi - lo, StringComparer.Ordinal)
+            )
+            |> ignore
+
+            let mutable src = paths
+            let mutable dst = Array.zeroCreate<string> paths.Length
+            let mutable runs = first
+
+            while runs.Length > 1 do
+                let from, into, current = src, dst, runs
+                let pairs = (current.Length + 1) / 2
+
+                let merged =
+                    Array.init pairs (fun p ->
+                        let struct (lo, _) = current.[2 * p]
+                        let struct (_, hi) = current.[min (2 * p + 1) (current.Length - 1)]
+                        struct (lo, hi))
+
+                Threading.Tasks.Parallel.For(
+                    0,
+                    pairs,
+                    fun p ->
+                        let struct (lo, mid) = current.[2 * p]
+
+                        if 2 * p + 1 < current.Length then
+                            let struct (_, hi) = current.[2 * p + 1]
+                            mergeRuns from into lo mid hi
+                        else
+                            Array.Copy(from, lo, into, lo, mid - lo)
+                )
+                |> ignore
+
+                src <- into
+                dst <- from
+                runs <- merged
+
+            src
+
     let sortedPaths (keys: KeySet) : string list =
         let writer = PathWriter keys
         let paths = Array.zeroCreate<string> keys.leaves.Count
@@ -871,8 +934,7 @@ module KeySet =
 
             i <- i + 1
 
-        Array.Sort(paths, StringComparer.Ordinal)
-        List.ofArray paths
+        sortOrdinal paths |> List.ofArray
 
     /// Keys of `theirs` that `mine` lacks, sorted by path. Only these paths are materialised.
     let missingFrom (mine: KeySet) (theirs: KeySet) : KeyEntry list =
