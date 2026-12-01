@@ -22,8 +22,9 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <!-- Keep native debug symbols (.dSYM/.pdb/.dbg) out of the tool packages. -->
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
-    <!-- FSharp.Core's reflection-based `%A` printing is not AOT-safe; Jameson never uses it. -->
-    <NoWarn>$(NoWarn);IL2104;IL3053</NoWarn>
+    <!-- No reflection-based `%A` ToString for records/unions: under Native AOT that path can crash, and dropping it
+         (with FSharp.Core's printf and Regex) shrinks the binary 4.3 -> 3.4 MB and start-up by ~1.7M instructions. -->
+    <OtherFlags>$(OtherFlags) --reflectionfree</OtherFlags>
   </PropertyGroup>
 
   <ItemGroup>

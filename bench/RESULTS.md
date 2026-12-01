@@ -143,6 +143,23 @@ JIT 컴파일이 더해지는데, 재 보니 이쪽이 훨씬 컸습니다. 아�
 | Speed + `apple-m1` 명령어 세트 | 299.9M | 차이 없음, 적용 안 함 |
 | 프로세스 시작만 (`--h`) | 38.5M | |
 
+시작 비용 (명령어 수, osx-arm64):
+
+| 실행 | 명령어 수 |
+|---|---:|
+| `/usr/bin/true` (프로세스 생성 바닥) | 8.3M |
+| C#/F# Native AOT hello world | 32.5M |
+| Jameson, `--reflectionfree` 전 (실행만) | 37.5M |
+| **Jameson, `--reflectionfree` 후 (실행만)** | **35.8M** |
+| Jameson 키 1천 개 비교: 41.9M → **40.4M** (-3.6%) | |
+
+F#은 레코드·유니언마다 리플렉션 기반 `%A` 서식의 `ToString`을 만들어서, FSharp.Core의 printf와 정규식,
+리플렉션 코드가 바이너리에 들어갑니다. 이 경로는 Native AOT에서 프로그램을 죽일 수도 있습니다(`sprintf "%d"`로 확인).
+`--reflectionfree`로 끄니 바이너리가 4.3 MB에서 3.4 MB로 줄고, AOT 경고도 억제 없이 0개가 됐습니다.
+런타임 초기화(약 24M)는 GC 설정을 바꿔도 줄지 않았습니다.
+
+`-w` 키 10만 개(약 620M)의 대부분은 경로 문자열 10만 개를 정렬하는 시간입니다(JIT 기준 정렬만 18 ms, 출력은 1 ms).
+
 로컬: `bench/count.sh -- <명령>` (macOS `/usr/bin/time -l`, Linux `perf stat`).
 CI: `.github/workflows/instructions.yml`이 cachegrind로 이번 커밋과 비교 대상 커밋을 세어 5% 넘게 늘면 실패합니다.
 

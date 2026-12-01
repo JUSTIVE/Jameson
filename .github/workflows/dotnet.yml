@@ -134,6 +134,41 @@ jobs:
           test "$code" -eq 1
           grep -q ':nested:key2' out.txt
 
+      # Native AOT has no reflection-based formatting, so run every kind of outcome once: success, each exit-code
+      # category and the -o/--f writers, checking exit codes and that output was produced.
+      - name: Run outcomes
+        shell: bash
+        run: |
+          jameson=tools/jameson
+          if [ -f tools/jameson.cmd ]; then jameson=tools/jameson.cmd; fi
+          W=example/Wrong
+          check() {
+            expected=$1; shift
+            set +e
+            "$jameson" "$@" > out.txt 2>&1
+            code=$?
+            set -e
+            if [ "$code" -ne "$expected" ] || ! grep -q 'errorCode' out.txt; then
+              echo "::error::jameson $* exited $code (expected $expected)"
+              cat out.txt
+              exit 1
+            fi
+          }
+          check 0 --h
+          check 0 -t $W/ko.json $W/en.json --v
+          check 0 -w $W/ko.json
+          check 0 -g $W/ko.json
+          check 1 -t $W/ko.json $W/en.json -c snake --s
+          check 2 -x
+          check 2 -t $W/ko.json $W/en.json -c foo
+          check 2 -w $W/ko.json -o out
+          check 3 -t $W/missing.json $W/en.json
+          printf '{"a": x}' > bad.json
+          check 3 -t bad.json $W/en.json
+          check 0 -t $W/ko.json $W/en.json -o out --f
+          ls out
+          test -f out/ko_vs_en.diff.json
+
   # One artifact with every package, ready to push (RID packages first, the pointer package last).
   packages:
     name: Collect packages

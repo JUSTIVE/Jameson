@@ -19,7 +19,7 @@ options :
     -o <outputDirectory>\t\tdump <source>_vs_<target>.diff.json files to <outputDirectory>
     --f\t\t\t\t\tauto generate missing keys into <name>.filled.json (values copied from the other file)
         "
-    |> printfn "%s"
+    |> System.Console.Out.WriteLine
 
 let help () : JamesonSuccess =
     printLogo ()
