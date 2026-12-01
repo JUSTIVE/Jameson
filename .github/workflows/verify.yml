@@ -1,0 +1,56 @@
+name: Verify (F*)
+
+# Machine-checks verify/Jameson.Scanner.fst: the 64-byte block scanner's escape and string-interior bit tricks equal a
+# byte-by-byte reading of the document, for every input and across block boundaries. Runs when the proof or the
+# scanner it models changes.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - verify/**
+      - src/Jameson/Source/Domain/FileType/FileType.fs
+      - .github/workflows/verify.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - verify/**
+      - src/Jameson/Source/Domain/FileType/FileType.fs
+      - .github/workflows/verify.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FSTAR_VERSION: v2026.11.29
+
+jobs:
+  fstar:
+    name: F* proof
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache F*
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: fstar
+          key: fstar-${{ env.FSTAR_VERSION }}-Linux-x86_64
+
+      - name: Download F* (official release, Z3 included)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSL --retry 3 \
+            "https://github.com/FStarLang/FStar/releases/download/${FSTAR_VERSION}/fstar-${FSTAR_VERSION}-Linux-x86_64.tar.gz" \
+            | tar -xz
+
+      - name: The checked-in proof is what gen.py generates
+        run: |
+          python3 verify/gen.py
+          git diff --exit-code verify/Jameson.Scanner.fst
+
+      - name: Check the proof
+        run: fstar/bin/fstar.exe --cache_dir "$RUNNER_TEMP/fstar-cache" verify/Jameson.Scanner.fst

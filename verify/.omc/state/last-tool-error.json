@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input_preview": "{\"command\":\"grep -oE \\\"escaped_bit_[0-9]+, 1\\\\)\\\\tgoal 1 succeeded in [0-9.]+ seconds.*used rlimit [0-9.]+\\\" /private/tmp/claude-501/-Users-ben-git-personal-Jameson--claude-worktrees-repository-modern...",
+  "error": "Exit code 1\nsed: 1: \"1~6p;40,48p\n\": invalid command code ~",
+  "timestamp": "2026-12-01T05:45:11.956Z",
+  "retry_count": 1
+}

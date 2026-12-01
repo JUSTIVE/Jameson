@@ -109,4 +109,5 @@ for the commit and for its base, counts instructions for three scenarios, and fa
 | `src/Jameson` | CLI application |
 | `tests/Jameson.Tests` | Unit & integration tests (Expecto) |
 | `bench/Jameson.Benchmarks` | BenchmarkDotNet comparison with other JSON libraries |
+| `verify` | F* proof that the scanner's escape/string bit tricks match a byte-by-byte reading |
 | `example` | Sample i18n JSON files |
