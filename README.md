@@ -93,6 +93,17 @@ See [bench/RESULTS.md](bench/RESULTS.md).
 dotnet run -c Release --project bench/Jameson.Benchmarks -- --filter '*' --inProcess
 ```
 
+Timings on a busy machine swing 10-20%, so compare builds by the instructions they execute, which barely move
+(about ±1%):
+
+```bash
+dotnet run -c Release --project bench/Jameson.Benchmarks -- --write-data /tmp/jameson-data 1000 100000
+bench/count.sh -- <jameson binary> -t /tmp/jameson-data/source-100000.json /tmp/jameson-data/target-100000.json
+```
+
+CI does the same with valgrind's cachegrind (`.github/workflows/instructions.yml`): it builds the Native AOT tool
+for the commit and for its base, counts instructions for three scenarios, and fails on a regression above 5%.
+
 | Path | Description |
 |---|---|
 | `src/Jameson` | CLI application |

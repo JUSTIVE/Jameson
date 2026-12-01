@@ -1,0 +1,64 @@
+name: Instruction count
+
+# Counts the instructions the Native AOT build executes (valgrind cachegrind) for this commit and for the commit
+# it is compared with (a pull request's base, or the previous head of main), and fails on a regression above 5%.
+# Simulated instruction counts do not depend on how busy the shared runner is, unlike wall-clock timings.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  count:
+    name: Instructions (linux-x64)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Install valgrind
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y valgrind
+
+      - name: Test data
+        run: dotnet run --configuration Release --project bench/Jameson.Benchmarks -- --write-data data 1000 100000
+
+      - name: Build this commit
+        run: dotnet publish src/Jameson/Jameson.fsproj --configuration Release -r linux-x64 -o out/head
+
+      - name: Build the base commit
+        id: base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "No base commit to compare with."
+            exit 0
+          fi
+          git worktree add --detach base-src "$BASE"
+          # Only commits that ship Native AOT can be compared like for like.
+          if ! grep -q '<PublishAot>true</PublishAot>' base-src/src/Jameson/Jameson.fsproj; then
+            echo "Base $BASE is not a Native AOT build; skipping the comparison."
+            exit 0
+          fi
+          dotnet publish base-src/src/Jameson/Jameson.fsproj --configuration Release -r linux-x64 -o out/base
+          echo "binary=out/base/Jameson" >> "$GITHUB_OUTPUT"
+
+      - name: Count instructions
+        run: |
+          python3 bench/compare_instructions.py --data data --head out/head/Jameson \
+            ${{ steps.base.outputs.binary && format('--base {0}', steps.base.outputs.binary) || '' }}
