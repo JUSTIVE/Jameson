@@ -83,6 +83,28 @@ let tests =
                 | other -> failtest $"unexpected result: %A{other}"
             }
 
+            test "a large file (over 1 MB, with a BOM) loads every key" {
+                let entries =
+                    [ for i in 0..39999 -> $"\"key{i}\": \"value {i} 값 {i}\"" ] |> String.concat ","
+
+                let text = "\uFEFF{" + entries + ", \"tail\": [1, {\"x\": {}}]}"
+                Expect.isGreaterThan (System.Text.Encoding.UTF8.GetByteCount text) (1 <<< 20) "over 1 MB"
+
+                withTempJson text (fun path ->
+                    let file =
+                        match FileType.JsonFile.parse path with
+                        | Ok file -> file
+                        | Error e -> failtest $"%A{e}"
+
+                    match JsonLoader.load file with
+                    | Ok loaded ->
+                        Expect.equal loaded.keys.Count 40002 "every key, BOM skipped"
+                        Expect.equal loaded.content.Span.[0] (byte '{') "content starts after the BOM"
+
+                        Expect.contains (FileType.KeySet.sortedPaths loaded.keys) ":tail:x" "nested key after the bulk"
+                    | Error e -> failtest $"%A{e}")
+            }
+
             test "malformed json becomes an InvalidJson value" {
                 withTempJson """{"a":""" (fun bad ->
                     let badFile =
