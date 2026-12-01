@@ -38,6 +38,53 @@ let tests =
                 | Error _ -> ()
                 | Ok keys -> failtest $"parsed {keys.Count} keys"
             }
+            test "malformed documents are rejected" {
+                for text in
+                    [
+                        ""
+                        "{"
+                        "[1,,2]"
+                        "[,]"
+                        "{\"a\" 1}"
+                        "{\"a\":1}}"
+                        "{} {}"
+                        "01"
+                        "1."
+                        "-"
+                        "tru"
+                        "nul"
+                        "\"\\x\""
+                        "\"\\u12G4\""
+                        "\"a\tb\""
+                        "\"open"
+                        "/* open"
+                        "{'a': 1}"
+                    ] do
+                    match FileType.KeySet.parse (System.ReadOnlyMemory(System.Text.Encoding.UTF8.GetBytes text)) with
+                    | Error _ -> ()
+                    | Ok keys -> failtest $"accepted {text} with {keys.Count} keys"
+            }
+            test "the error says where the document stops being json" {
+                match
+                    FileType.KeySet.parse (System.ReadOnlyMemory(System.Text.Encoding.UTF8.GetBytes "{\n  \"a\": x\n}"))
+                with
+                | Error reason -> Expect.stringContains reason "line 2, column 8" reason
+                | Ok _ -> failtest "accepted invalid json"
+            }
+            test "numbers, literals and line comments are values" {
+                Expect.equal
+                    (pathsOf "// head\n{\"a\": -0.5e+3, \"b\": true, \"c\": null, \"d\": 0 // tail\n}")
+                    (set [ ":a"; ":b"; ":c"; ":d" ])
+                    ""
+            }
+            test "nesting deeper than 64 levels is fine" {
+                let depth = 200
+                let text = String.replicate depth "{\"k\":" + "1" + String.replicate depth "}"
+                Expect.equal (keysOf text).Count 1 ""
+            }
+            test "segment order matters" {
+                Expect.notEqual (keysOf """{"a": {"b": 1}}""") (keysOf """{"b": {"a": 1}}""") ""
+            }
             test "keys containing ':' do not collide with nested paths" {
                 Expect.notEqual (paths """{"a:b": 1}""") (paths """{"a": {"b": 1}}""") ""
             }

@@ -68,8 +68,9 @@ type KeyComparison() =
     member _.SystemTextJson() =
         Competitors.systemTextJson sourceUtf8 targetUtf8
 
-    /// Lower bound: tokenising both documents once with Utf8JsonReader and doing nothing else.
-    [<Benchmark(Description = "Floor: Utf8JsonReader scan only")>]
+    /// Reference point: tokenising both documents once with Utf8JsonReader and doing nothing else.
+    /// Jameson no longer uses Utf8JsonReader, so this is not a lower bound for it.
+    [<Benchmark(Description = "Reference: Utf8JsonReader scan only")>]
     member _.ReaderFloor() =
         Competitors.readerScan sourceUtf8 + Competitors.readerScan targetUtf8
 

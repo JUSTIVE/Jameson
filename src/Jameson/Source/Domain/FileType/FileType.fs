@@ -5,6 +5,7 @@ open System.Collections.Generic
 open System.IO
 open System.IO.Hashing
 open System.Text
+open System.Buffers
 open System.Text.Json
 
 /// Why a path could not become a `JsonFile`.
@@ -131,7 +132,7 @@ type KeySet =
     private
         {
             utf8: ReadOnlyMemory<byte>
-            nodes: PathNode[]
+            nodes: ResizeArray<PathNode>
             /// path hash -> index of the leaf's last `PathNode` (-1 for the document root)
             leaves: Dictionary<UInt128, int>
         }
@@ -148,11 +149,146 @@ type KeySet =
     override this.GetHashCode() = this.leaves.Count
 
 module KeySet =
-    let private readerOptions =
-        // Hand-edited i18n files often carry comments or trailing commas.
-        JsonReaderOptions(AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip)
+    exception private JsonSyntaxError of string
 
     let private rootHash = UInt128.Zero
+
+    // An odd 128-bit constant (golden ratio), so multiplying by it is invertible.
+    let private hashMultiplier = UInt128(0x9E3779B97F4A7C15UL, 0xF39CC0605CEDC835UL)
+
+    /// Bytes that end the fast skip inside a string: the closing quote, an escape, or a control character.
+    let private stringStops =
+        SearchValues.Create(ReadOnlySpan(Array.append [| '"'B; '\\'B |] [| 0uy .. 0x1Fuy |]))
+
+    /// A hand-written scanner for the subset of work Jameson needs. Strings are skipped with a vectorised
+    /// search, everything else is checked byte by byte. It accepts exactly RFC 8259 JSON plus `//` and
+    /// `/* */` comments and trailing commas, and reports where the input stops being JSON.
+    type private Scan =
+        static member Fail(utf8: ReadOnlySpan<byte>, at: int, what: string) : 'a =
+            let before = utf8.Slice(0, min at utf8.Length)
+            let line = before.Count '\n'B + 1
+            let column = at - before.LastIndexOf '\n'B
+            raise (JsonSyntaxError $"{what} at line {line}, column {column}")
+
+        static member Describe(utf8: ReadOnlySpan<byte>, at: int) =
+            if at >= utf8.Length then
+                "unexpected end of input"
+            elif utf8.[at] >= 0x20uy && utf8.[at] < 0x7Fuy then
+                $"unexpected '{char utf8.[at]}'"
+            else
+                $"unexpected byte 0x{utf8.[at]:X2}"
+
+        /// Whitespace and comments.
+        static member Trivia(utf8: ReadOnlySpan<byte>, i: byref<int>) =
+            let mutable go = true
+
+            while go && i < utf8.Length do
+                match utf8.[i] with
+                | ' 'B
+                | '\n'B
+                | '\r'B
+                | '\t'B -> i <- i + 1
+                | '/'B when i + 1 < utf8.Length && utf8.[i + 1] = '/'B ->
+                    let lineEnd = utf8.Slice(i + 2).IndexOfAny('\n'B, '\r'B)
+                    i <- if lineEnd < 0 then utf8.Length else i + 2 + lineEnd
+                | '/'B when i + 1 < utf8.Length && utf8.[i + 1] = '*'B ->
+                    let close = utf8.Slice(i + 2).IndexOf("*/"B)
+
+                    if close < 0 then
+                        Scan.Fail(utf8, i, "unterminated comment")
+
+                    i <- i + 2 + close + 2
+                | _ -> go <- false
+
+        static member private IsHex(b: byte) =
+            (b >= '0'B && b <= '9'B) || (b >= 'a'B && b <= 'f'B) || (b >= 'A'B && b <= 'F'B)
+
+        /// `i` is on the opening quote; afterwards it is past the closing one. Returns whether the string
+        /// contains escapes.
+        static member String(utf8: ReadOnlySpan<byte>, i: byref<int>) : bool =
+            let opening = i
+            let mutable j = i + 1
+            let mutable escaped = false
+            let mutable closed = false
+
+            while not closed do
+                let skip = utf8.Slice(j).IndexOfAny(stringStops)
+
+                if skip < 0 then
+                    Scan.Fail(utf8, opening, "unterminated string")
+
+                j <- j + skip
+
+                match utf8.[j] with
+                | '"'B -> closed <- true
+                | '\\'B ->
+                    escaped <- true
+
+                    match (if j + 1 < utf8.Length then utf8.[j + 1] else 0uy) with
+                    | '"'B
+                    | '\\'B
+                    | '/'B
+                    | 'b'B
+                    | 'f'B
+                    | 'n'B
+                    | 'r'B
+                    | 't'B -> j <- j + 2
+                    | 'u'B when
+                        j + 5 < utf8.Length
+                        && Scan.IsHex utf8.[j + 2]
+                        && Scan.IsHex utf8.[j + 3]
+                        && Scan.IsHex utf8.[j + 4]
+                        && Scan.IsHex utf8.[j + 5]
+                        ->
+                        j <- j + 6
+                    | _ -> Scan.Fail(utf8, j, "invalid escape sequence")
+                | _ -> Scan.Fail(utf8, j, "control character in string")
+
+            i <- j + 1
+            escaped
+
+        static member private Digits(utf8: ReadOnlySpan<byte>, i: byref<int>) =
+            let first = i
+
+            while i < utf8.Length && utf8.[i] >= '0'B && utf8.[i] <= '9'B do
+                i <- i + 1
+
+            if i = first then
+                Scan.Fail(utf8, i, "expected a digit")
+
+        /// -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
+        static member Number(utf8: ReadOnlySpan<byte>, i: byref<int>) =
+            if utf8.[i] = '-'B then
+                i <- i + 1
+
+            if i < utf8.Length && utf8.[i] = '0'B then
+                i <- i + 1
+            else
+                Scan.Digits(utf8, &i)
+
+            if i < utf8.Length && utf8.[i] = '.'B then
+                i <- i + 1
+                Scan.Digits(utf8, &i)
+
+            if i < utf8.Length && (utf8.[i] = 'e'B || utf8.[i] = 'E'B) then
+                i <- i + 1
+
+                if i < utf8.Length && (utf8.[i] = '+'B || utf8.[i] = '-'B) then
+                    i <- i + 1
+
+                Scan.Digits(utf8, &i)
+
+        static member Literal(utf8: ReadOnlySpan<byte>, i: byref<int>, word: ReadOnlySpan<byte>) =
+            if not (utf8.Slice(i).StartsWith word) then
+                Scan.Fail(utf8, i, Scan.Describe(utf8, i))
+
+            i <- i + word.Length
+
+        /// Decode a property name that contains escapes. Rare, so the framework does it.
+        static member Unescape(quoted: ReadOnlySpan<byte>) : string =
+            let mutable reader = Utf8JsonReader(quoted)
+            reader.Read() |> ignore
+            reader.GetString() |> nonNull
 
     /// Mutable state of one streaming pass. One frame per open container: its path hash, its last node,
     /// whether it is an array and whether anything was seen inside it.
@@ -170,15 +306,13 @@ module KeySet =
 
         member _.Nodes = nodes
         member _.Leaves = leaves
+        member _.Depth = depth
+        member _.InArray = isArray.[depth - 1]
 
-        /// Two independent 64-bit XxHash3 lanes, each seeded with the matching lane of the parent's hash.
+        /// The name's 128-bit XxHash3, XOR-ed onto a multiply-rotate mix of the parent's hash. The mix is a
+        /// bijection, so different parents never cancel out and the order of segments matters.
         static member private ChildHash(parent: UInt128, name: ReadOnlySpan<byte>) : UInt128 =
-            let upper = XxHash3.HashToUInt64(name, int64 (uint64 (parent >>> 64)))
-
-            let lower =
-                XxHash3.HashToUInt64(name, int64 (uint64 parent ^^^ 0x9E3779B97F4A7C15UL))
-
-            UInt128(upper, lower)
+            UInt128.RotateLeft(parent * hashMultiplier, 31) ^^^ XxHash128.HashToUInt128 name
 
         /// Path of the value being read: the document root, the enclosing array, or the pending property.
         member private _.ValuePath() : struct (UInt128 * int) =
@@ -230,36 +364,125 @@ module KeySet =
             pendingHash <- Walker.ChildHash(hashes.[frame], name)
             pendingNode <- nodes.Count - 1
 
+    // What the scanner accepts next.
+    [<Literal>]
+    let private Value = 0 // any value (document root, after ':')
+
+    [<Literal>]
+    let private ValueOrClose = 1 // a value or ']' (after '[' or ',' in an array)
+
+    [<Literal>]
+    let private NameOrClose = 2 // a property name or '}' (after '{' or ',' in an object)
+
+    [<Literal>]
+    let private Colon = 3
+
+    [<Literal>]
+    let private CommaOrClose = 4 // after a value inside a container
+
+    [<Literal>]
+    let private Finished = 5 // after the root value: only trivia
+
+    let private walk (utf8: ReadOnlySpan<byte>) (walker: Walker) =
+        let mutable i = 0
+        let mutable expect = Value
+
+        let afterValue () =
+            if walker.Depth = 0 then Finished else CommaOrClose
+
+        Scan.Trivia(utf8, &i)
+
+        while i < utf8.Length || expect <> Finished do
+            if i >= utf8.Length then
+                Scan.Fail(utf8, i, "unexpected end of input")
+
+            let b = utf8.[i]
+
+            match expect with
+            | Value
+            | ValueOrClose ->
+                match b with
+                | '{'B ->
+                    walker.Push false
+                    i <- i + 1
+                    expect <- NameOrClose
+                | '['B ->
+                    walker.Push true
+                    i <- i + 1
+                    expect <- ValueOrClose
+                | ']'B when expect = ValueOrClose ->
+                    walker.Pop()
+                    i <- i + 1
+                    expect <- afterValue ()
+                | _ ->
+                    match b with
+                    | '"'B -> Scan.String(utf8, &i) |> ignore
+                    | 't'B -> Scan.Literal(utf8, &i, "true"B)
+                    | 'f'B -> Scan.Literal(utf8, &i, "false"B)
+                    | 'n'B -> Scan.Literal(utf8, &i, "null"B)
+                    | _ when b = '-'B || (b >= '0'B && b <= '9'B) -> Scan.Number(utf8, &i)
+                    | _ -> Scan.Fail(utf8, i, Scan.Describe(utf8, i))
+
+                    walker.Leaf()
+                    expect <- afterValue ()
+            | NameOrClose ->
+                match b with
+                | '"'B ->
+                    let opening = i
+                    let escaped = Scan.String(utf8, &i)
+
+                    if escaped then
+                        let name = Scan.Unescape(utf8.Slice(opening, i - opening))
+                        walker.Property(0, ReadOnlySpan(Encoding.UTF8.GetBytes name), name)
+                    else
+                        walker.Property(opening + 1, utf8.Slice(opening + 1, i - opening - 2), null)
+
+                    expect <- Colon
+                | '}'B ->
+                    walker.Pop()
+                    i <- i + 1
+                    expect <- afterValue ()
+                | _ -> Scan.Fail(utf8, i, Scan.Describe(utf8, i) + ", expected a property name")
+            | Colon ->
+                if b <> ':'B then
+                    Scan.Fail(utf8, i, Scan.Describe(utf8, i) + ", expected ':'")
+
+                i <- i + 1
+                expect <- Value
+            | CommaOrClose ->
+                match b with
+                | ','B ->
+                    i <- i + 1
+                    expect <- if walker.InArray then ValueOrClose else NameOrClose
+                | ']'B when walker.InArray ->
+                    walker.Pop()
+                    i <- i + 1
+                    expect <- afterValue ()
+                | '}'B when not walker.InArray ->
+                    walker.Pop()
+                    i <- i + 1
+                    expect <- afterValue ()
+                | _ -> Scan.Fail(utf8, i, Scan.Describe(utf8, i) + ", expected ',' or a closing bracket")
+            | _ -> Scan.Fail(utf8, i, Scan.Describe(utf8, i) + " after the end of the document")
+
+            Scan.Trivia(utf8, &i)
+
     /// Read every key of a UTF-8 JSON document in one pass. Array elements share their parent's path; empty
     /// objects/arrays still define a key. Invalid JSON comes back as an error message, not an exception.
     let parse (utf8: ReadOnlyMemory<byte>) : Result<KeySet, string> =
         let walker = Walker(utf8.Length)
 
         try
-            let mutable reader = Utf8JsonReader(utf8.Span, readerOptions)
-
-            while reader.Read() do
-                match reader.TokenType with
-                | JsonTokenType.StartObject -> walker.Push false
-                | JsonTokenType.StartArray -> walker.Push true
-                | JsonTokenType.EndObject
-                | JsonTokenType.EndArray -> walker.Pop()
-                | JsonTokenType.PropertyName when reader.ValueIsEscaped ->
-                    let name = reader.GetString() |> nonNull
-                    walker.Property(0, ReadOnlySpan(Encoding.UTF8.GetBytes name), name)
-                | JsonTokenType.PropertyName ->
-                    // TokenStartIndex is the opening quote; the unescaped name follows it.
-                    walker.Property(int reader.TokenStartIndex + 1, reader.ValueSpan, null)
-                | _ -> walker.Leaf() // String, Number, True, False, Null
+            walk utf8.Span walker
 
             Ok
                 {
                     utf8 = utf8
-                    nodes = walker.Nodes.ToArray()
+                    nodes = walker.Nodes
                     leaves = walker.Leaves
                 }
-        with :? JsonException as ex ->
-            Error ex.Message
+        with JsonSyntaxError reason ->
+            Error reason
 
     let private nameOf (keys: KeySet) (node: PathNode) : string =
         match node.escapedName with
