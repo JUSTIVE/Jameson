@@ -13,12 +13,12 @@ let private mid = ColorableIndent(MidChild, ConsoleColor.White)
 let private last = ColorableIndent(LastChild, ConsoleColor.White)
 
 let printDiffLines show indent (lines: ChangedLine list) =
-    let printDiffLine indent line =
+    lines
+    |> Seq.map (fun line ->
         match line with
-        | Added entry -> print show indent ConsoleColor.Green true $"Added :\t\t{entry.path}"
-        | Removed entry -> print show indent ConsoleColor.Red true $"Removed :\t{entry.path}"
-
-    (fun () -> lines |> List.iter (printDiffLine indent)) |> showPrint show
+        | Added entry -> struct (ConsoleColor.Green, "Added :\t\t", entry.path)
+        | Removed entry -> struct (ConsoleColor.Red, "Removed :\t", entry.path))
+    |> printLines show indent
 
 let private printFileHeader show indent (file: JsonFile) =
     print show indent ConsoleColor.White true $"Filename  : {file.Name}"
@@ -43,7 +43,8 @@ let printKeyList show indent (file: JsonFile) (keys: KeySet) =
         printFileHeader show indent file
 
         KeySet.sortedPaths keys
-        |> List.iter (fun path -> print show (EmptyChild :: indent) ConsoleColor.Gray true $"Key :\t{path}")
+        |> Seq.map (fun path -> struct (ConsoleColor.Gray, "Key :\t", path))
+        |> printLines show (EmptyChild :: indent)
 
     innerPrint |> showPrint show
 

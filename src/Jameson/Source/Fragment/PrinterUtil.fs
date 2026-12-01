@@ -18,6 +18,10 @@ let initializeColor () =
 /// Run `body` with stdout buffered when it is redirected to a file or pipe. Console writes auto-flush, so
 /// printing many keys would otherwise cost a system call per fragment. Colours are only emitted to a terminal,
 /// which stays unbuffered so colour changes and text cannot get out of order.
+/// The buffered writer while `withBufferedOutput` runs with redirected output. `Console.Out` wraps it in a
+/// synchronised writer that takes a lock on every call, so bulk output (`printLines`) writes here directly.
+let mutable private bulkWriter: IO.TextWriter | null = null
+
 let withBufferedOutput (body: unit -> 'a) : 'a =
     if Console.IsOutputRedirected then
         let original = Console.Out
@@ -26,10 +30,12 @@ let withBufferedOutput (body: unit -> 'a) : 'a =
             new IO.StreamWriter(Console.OpenStandardOutput(), Console.OutputEncoding, 1 <<< 16, AutoFlush = false)
 
         Console.SetOut buffered
+        bulkWriter <- buffered
 
         try
             body ()
         finally
+            bulkWriter <- null
             buffered.Flush()
             Console.SetOut original
     else
@@ -86,6 +92,29 @@ let printIndent (indent: Indent) =
     |> List.rev
     |> List.iter printIndentItem
 
+/// The text `printIndent` writes, without colours.
+let indentText (indent: Indent) : string =
+    let text indentItem =
+        match indentItem with
+        | ColorableIndent(OngoingChild, _) -> "│   "
+        | ColorableIndent(MidChild, _) -> "├─  "
+        | ColorableIndent(LastChild, _) -> "└─  "
+        | EmptyChild -> "    "
+        | NoneChild -> ""
+
+    match indent with
+    | h :: t ->
+        h
+        :: (t
+            |> List.map (fun item ->
+                match item with
+                | ColorableIndent(MidChild, color) -> ColorableIndent(OngoingChild, color)
+                | _ -> item))
+    | [] -> []
+    |> List.rev
+    |> List.map text
+    |> String.concat ""
+
 let print show (indent: Indent) color newline content =
     if show then
         printIndent indent
@@ -118,3 +147,21 @@ let printType show indent typeName =
     print show [] ConsoleColor.DarkYellow true $"{typeName}"
 
 let printEmptyLine () = Console.Out.WriteLine()
+
+/// One line per item at the same indent: `label` then `text`, in `color`. With output redirected (no colours)
+/// the indent is computed once and lines go straight to the buffered writer without `Console.Out`'s lock; that is
+/// most of the printing cost when listing 100,000 keys. On a terminal every line goes through `print`.
+let printLines show (indent: Indent) (lines: seq<struct (ConsoleColor * string * string)>) =
+    if show then
+        match bulkWriter with
+        | null ->
+            for struct (color, label, text) in lines do
+                print show indent color true (label + text)
+        | out ->
+            let prefix = indentText indent
+
+            for struct (_, label, text) in lines do
+                out.Write prefix
+                out.Write label
+                out.Write text
+                out.Write '\n'
