@@ -124,7 +124,8 @@ jobs:
         shell: bash
         run: |
           jameson=tools/jameson
-          if [ -f tools/jameson.exe ]; then jameson=tools/jameson.exe; fi
+          # On Windows the tool path holds a jameson.cmd shim that starts the native exe.
+          if [ -f tools/jameson.cmd ]; then jameson=tools/jameson.cmd; fi
           set +e
           "$jameson" -t example/Wrong/ko.json example/Wrong/en.json --s > out.txt
           code=$?
