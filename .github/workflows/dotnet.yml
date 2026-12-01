@@ -118,13 +118,15 @@ jobs:
         run: |
           ls feed
           dotnet tool install Jameson --tool-path tools --add-source feed
-          ls tools/.store/jameson/*/
+          ls tools tools/.store/jameson/*/
 
       - name: Run
         shell: bash
         run: |
+          jameson=tools/jameson
+          if [ -f tools/jameson.exe ]; then jameson=tools/jameson.exe; fi
           set +e
-          tools/jameson -t example/Wrong/ko.json example/Wrong/en.json --s > out.txt
+          "$jameson" -t example/Wrong/ko.json example/Wrong/en.json --s > out.txt
           code=$?
           set -e
           cat out.txt
