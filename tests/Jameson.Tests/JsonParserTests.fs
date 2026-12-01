@@ -82,6 +82,31 @@ let tests =
                 let text = String.replicate depth "{\"k\":" + "1" + String.replicate depth "}"
                 Expect.equal (keysOf text).Count 1 ""
             }
+            test "strings, escapes and numbers can straddle 64-byte blocks" {
+                for padding in 0..70 do
+                    let pad = String.replicate padding " "
+
+                    let text =
+                        "{"
+                        + pad
+                        + "\"k\\\\\\\"ey\": \""
+                        + pad
+                        + "v\\\\\", \"n\":"
+                        + pad
+                        + "-12.5e3, \"t\": true}"
+
+                    Expect.equal (pathsOf text) (set [ ":k\\\\\"ey"; ":n"; ":t" ]) $"padding {padding}"
+            }
+            test "a quote inside a comment does not confuse the string tracking" {
+                Expect.equal (pathsOf "{\"a\": 1, // don't \"\n \"b\": 2}") (set [ ":a"; ":b" ]) ""
+            }
+            test "an error past the first block reports its position" {
+                let text = "{\"a\": [" + String.replicate 100 "1, " + "x]}"
+
+                match FileType.KeySet.parse (System.ReadOnlyMemory(System.Text.Encoding.UTF8.GetBytes text)) with
+                | Error reason -> Expect.stringContains reason "column 308" reason
+                | Ok _ -> failtest "accepted invalid json"
+            }
             test "segment order matters" {
                 Expect.notEqual (keysOf """{"a": {"b": 1}}""") (keysOf """{"b": {"a": 1}}""") ""
             }

@@ -30,19 +30,22 @@ dotnet run -c Release --project bench/Jameson.Benchmarks -- --filter '*' --inPro
 | 처음: FSharp.Data + F# `Set` | 457 ms | 479 ms | 463 MB |
 | 2단계: System.Text.Json `JsonDocument` + `Dictionary` | 77 ms | 78 ms | 53 MB |
 | 3단계: `Utf8JsonReader` 스트리밍 1회 + 해시 경로 + 병렬 | 15.6 ms | 11.3 ms | 32 MB |
-| **4단계: 직접 만든 스캐너 + 해시 1회** | **11.5 ms** | **8.8 ms** | **27 MB** |
+| 4단계: 직접 만든 스캐너 + 해시 1회 | 11.5 ms | 8.8 ms | 27 MB |
+| **5단계: 64바이트 비트마스크 스캐너** | **11.8 ms** | **8.5 ms** | **27 MB** |
 | 참고: `Utf8JsonReader`로 읽기만 함 | 7.9 ms | | 0 |
 
 처음 대비 **40배**(실제 앱 기준 **54배**) 빨라졌고, 메모리는 **17배** 적게 씁니다.
 3단계 대비로는 26%(실제 앱 22%) 빨라졌습니다.
+5단계는 키 1천~1만 개에서 4단계보다 20~30% 빠르지만, 키 10만 개에서는 측정 오차 범위 안입니다. 5단계 측정 중에는
+머신 부하가 올라가 다른 구현들도 4단계 측정 때보다 5% 안팎 느리게 나왔습니다.
 
 ### 크기별
 
-| 키 개수 | 처음 | 2단계 | 3단계 | 4단계 | 처음 대비 |
-|---:|---:|---:|---:|---:|---:|
-| 1,000 | 2.31 ms | 0.30 ms | 0.14 ms | 0.12 ms | **19배** |
-| 10,000 | 45.8 ms | 6.2 ms | 1.56 ms | 1.22 ms | **38배** |
-| 100,000 | 457 ms | 77 ms | 15.6 ms | 11.5 ms | **40배** |
+| 키 개수 | 처음 | 2단계 | 3단계 | 4단계 | 5단계 | 처음 대비 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | 2.31 ms | 0.30 ms | 0.14 ms | 0.12 ms | 0.087 ms | **27배** |
+| 10,000 | 45.8 ms | 6.2 ms | 1.56 ms | 1.22 ms | 0.98 ms | **47배** |
+| 100,000 | 457 ms | 77 ms | 15.6 ms | 11.5 ms | 11.8 ms | **39배** |
 
 (키 1천 개의 4단계 값은 중앙값입니다. 해당 실행에 GC로 인한 이상치가 있어 평균이 0.19 ms로 튀었습니다.)
 
@@ -68,7 +71,24 @@ dotnet run -c Release --project bench/Jameson.Benchmarks -- --filter '*' --inPro
    곱셈·회전(전단사)으로 섞어 XOR 합니다.
 3. **복사 제거**: 경로 노드 목록을 배열로 다시 복사하지 않습니다.
 
-검증: 테스트 78개에 더해, 무작위로 변형한 입력 58,181개(그중 유효한 JSON 21,499개)에서 System.Text.Json과 허용/거부
+**5단계**
+1. **비트마스크 스캔**: simdjson과 같은 방식입니다. 64바이트 블록마다 따옴표, 역슬래시, 공백, 구조 문자(`{}[]:,`), 제어
+   문자를 각각 64비트 마스크로 만듭니다.
+2. **문자열 범위를 산술로 계산**: 홀수 개의 역슬래시 뒤에 오는 따옴표는 덧셈 캐리로 걸러 내고, 남은 따옴표 마스크의
+   prefix-XOR로 "문자열 안쪽" 마스크를 만듭니다. 문자열 안의 제어 문자와 잘못된 이스케이프도 이 마스크로 한 번에 찾습니다.
+3. **구조 위치만 방문**: 괄호, `:`, `,`, 따옴표, 숫자/리터럴의 첫 바이트만 trailing-zero-count로 하나씩 꺼내 상태 기계를
+   돌립니다. 그 사이의 바이트는 보지 않습니다.
+4. **ARM용 비트 모으기**: NEON에는 x86의 `movemask` 같은 단일 명령이 없습니다. 그래서 `ExtractMostSignificantBits`
+   대신 비트 가중치와 AND한 뒤 `AddPairwise`를 세 번 해서 64비트를 모읍니다. 이것만으로 분류 단계가
+   1.96 ms에서 0.80 ms(파일 하나 기준)로 줄었습니다. x86에서는 `ExtractMostSignificantBits`(movemask)를 씁니다.
+5. **주석이 있으면 4단계 스캐너로**: 문자열 밖에서 `/`가 보이면 바이트 단위 스캐너로 처음부터 다시 읽습니다.
+6. **Dictionary 비교자**: 경로 해시는 이미 고르게 섞여 있으므로 하위 32비트를 그대로 버킷 해시로 씁니다.
+
+키 10만 개 파일 하나 기준 내역(최솟값): 키 기록을 빼고 스캔만 하면 바이트 단위 2.53 ms → 비트마스크 2.01 ms이지만,
+전체 시간의 나머지 절반은 키마다 하는 XxHash128(약 1.1 ms)과 `Dictionary` 삽입입니다. 해시를 더 싼 함수로 바꾸면
+1 ms 가까이 줄일 수 있지만, 충돌이 나면 누락 키를 조용히 놓치게 되므로 128비트 XxHash를 유지했습니다.
+
+검증: 테스트 81개에 더해, 무작위로 변형한 입력 80,883개(그중 유효한 JSON 30,961개, 64바이트 블록 경계를 넘는 긴 문서 포함)에서 System.Text.Json과 허용/거부
 판정과 키 목록이 모두 같은지 퍼징으로 확인했습니다. `Utf8JsonReader`의 기본 중첩 한도(64)가 없어져 더 깊은 문서도 읽습니다.
 
 시도했다가 되돌린 것: 직접 만든 open-addressing 해시 테이블은 .NET `Dictionary`보다 느려서(15.9 → 20.1 ms) 쓰지 않았습니다.
@@ -78,27 +98,31 @@ dotnet run -c Release --project bench/Jameson.Benchmarks -- --filter '*' --inPro
 이 데이터는 문자열이 짧아서(값 하나에 평균 40바이트 안팎) SIMD로 건너뛸 구간이 짧고, 시간 대부분이 키마다 하는 일(이름
 해시, `Dictionary` 삽입, 경로 노드 기록)과 그 메모리 할당에 듭니다. 측정해 보니 스캐너와 경로 추적만 하면 파일 하나에
 약 2.9 ms로 `Utf8JsonReader`로 읽기만 하는 시간과 같고, 해시와 `Dictionary`를 더하면 약 4.1 ms가 됩니다.
-따라서 남은 여지는 주로 키당 작업과 할당이고, 같은 방식으로 몇 배를 더 줄이기는 어렵습니다.
+(4단계 기준 측정) 5단계에서 스캔을 비트마스크로 바꾼 뒤에도 키 10만 개에서 전체 시간이 거의 그대로였다는 점이
+이를 뒷받침합니다. 남은 여지는 주로 키당 작업과 할당이고, 같은 방식으로 몇 배를 더 줄이기는 어렵습니다.
 
-## 다른 라이브러리와 비교 (4단계)
+## 다른 라이브러리와 비교 (5단계)
 
 | 구현 | 키 1천 | 키 1만 | 키 10만 | 할당량 (10만) |
 |---|---:|---:|---:|---:|
-| 참고: `Utf8JsonReader`로 읽기만 함 | 0.08 ms | 0.80 ms | 7.9 ms | 0 |
-| **Jameson** | **0.12 ms** | **1.22 ms** | **11.5 ms** | **27 MB** |
-| Jameson 끝까지 실행 (파일 읽기, 병렬 로드) | 0.09 ms | 0.87 ms | 8.8 ms | 41 MB |
-| System.Text.Json (UTF-8) + HashSet (손으로 짠 구현) | 0.25 ms | 3.9 ms | 44 ms | 35 MB |
-| SystemTextJson.JsonDiffPatch (전체 diff) | 0.39 ms | 5.0 ms | 78 ms | 69 MB |
-| FSharp.Data + HashSet | 0.34 ms | 6.9 ms | 103 ms | 93 MB |
-| JsonDiffPatch.Net (전체 diff) | 0.42 ms | 9.8 ms | 166 ms | 116 MB |
-| Newtonsoft.Json + HashSet | 0.44 ms | 9.1 ms | 184 ms | 134 MB |
+| 참고: `Utf8JsonReader`로 읽기만 함 | 0.079 ms | 0.82 ms | 8.0 ms | 0 |
+| **Jameson** | **0.087 ms** | **0.98 ms** | **11.8 ms** | **27 MB** |
+| Jameson 끝까지 실행 (파일 읽기, 병렬 로드) | 0.069 ms | 0.77 ms | 8.5 ms | 41 MB |
+| System.Text.Json (UTF-8) + HashSet (손으로 짠 구현) | 0.23 ms | 3.9 ms | 47 ms | 35 MB |
+| SystemTextJson.JsonDiffPatch (전체 diff) | 0.39 ms | 5.1 ms | 84 ms | 69 MB |
+| FSharp.Data + HashSet | 0.34 ms | 7.4 ms | 107 ms | 93 MB |
+| JsonDiffPatch.Net (전체 diff) | 0.40 ms | 9.7 ms | 175 ms | 116 MB |
+| Newtonsoft.Json + HashSet | 0.44 ms | 9.2 ms | 185 ms | 134 MB |
 
-Jameson은 비교한 모든 구현보다 빠릅니다. 손으로 짠 System.Text.Json + `HashSet` 구현보다 **3.8배**,
-값까지 비교하는 SystemTextJson.JsonDiffPatch보다 **6.8배**, Newtonsoft.Json보다 **16배** 빠릅니다.
+이제 키 1만 개 이하에서는 Jameson이 파일을 읽고 키를 비교하는 전체 과정이 `Utf8JsonReader`로 토큰을 읽기만 하는
+시간보다 짧습니다.
+
+Jameson은 비교한 모든 구현보다 빠릅니다. 키 10만 개 기준으로 손으로 짠 System.Text.Json + `HashSet` 구현보다 **4.0배**,
+값까지 비교하는 SystemTextJson.JsonDiffPatch보다 **7.1배**, Newtonsoft.Json보다 **16배** 빠릅니다.
 
 처음 Jameson은 모든 크기에서 가장 느렸습니다. 키 10만 개에서 System.Text.Json + HashSet보다 7.5배 느렸고 메모리는 13배
 더 썼습니다.
 
 BenchmarkDotNet 원본 보고서는 [`results/`](results/)에 있습니다. 순서대로 `before-optimization.md`(처음),
-`after-optimization.md`(2단계), `after-streaming.md`(3단계), `after-custom-scanner.md`(4단계)입니다.
+`after-optimization.md`(2단계), `after-streaming.md`(3단계), `after-custom-scanner.md`(4단계), `after-bitmask-scanner.md`(5단계)입니다.
 4단계 보고서의 `Floor: Utf8JsonReader scan only` 행은 지금 코드에서 `Reference: Utf8JsonReader scan only`로 이름이 바뀌었습니다.

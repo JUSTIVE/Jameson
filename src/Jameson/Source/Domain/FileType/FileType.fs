@@ -6,6 +6,9 @@ open System.IO
 open System.IO.Hashing
 open System.Text
 open System.Buffers
+open System.Numerics
+open System.Runtime.Intrinsics
+open System.Runtime.Intrinsics.Arm
 open System.Text.Json
 
 /// Why a path could not become a `JsonFile`.
@@ -122,6 +125,14 @@ type private PathNode =
         escapedName: string | null
     }
 
+/// Path hashes are already uniformly mixed, so their low 32 bits are a perfectly good bucket hash; this skips
+/// `UInt128.GetHashCode`'s extra mixing.
+[<Struct>]
+type private PathHashComparer =
+    interface IEqualityComparer<UInt128> with
+        member _.Equals(a: UInt128, b: UInt128) = a.Equals b
+        member _.GetHashCode(hash: UInt128) = int (uint64 hash)
+
 /// Every key of a document, unique by path. Only `KeySet.parse` can create one.
 ///
 /// Built in a single streaming pass over the UTF-8 bytes: each key is identified by a 128-bit hash of its
@@ -200,7 +211,7 @@ module KeySet =
                     i <- i + 2 + close + 2
                 | _ -> go <- false
 
-        static member private IsHex(b: byte) =
+        static member IsHex(b: byte) =
             (b >= '0'B && b <= '9'B) || (b >= 'a'B && b <= 'f'B) || (b >= 'A'B && b <= 'F'B)
 
         /// `i` is on the opening quote; afterwards it is past the closing one. Returns whether the string
@@ -294,7 +305,7 @@ module KeySet =
     /// whether it is an array and whether anything was seen inside it.
     type private Walker(capacity: int) =
         let nodes = ResizeArray<PathNode>(max 16 (capacity / 32))
-        let leaves = Dictionary<UInt128, int>(max 16 (capacity / 48))
+        let leaves = Dictionary<UInt128, int>(max 16 (capacity / 48), PathHashComparer())
         let mutable hashes = Array.zeroCreate<UInt128> 64
         let mutable nodeOfFrame = Array.zeroCreate<int> 64
         let mutable isArray = Array.zeroCreate<bool> 64
@@ -467,13 +478,295 @@ module KeySet =
 
             Scan.Trivia(utf8, &i)
 
+    /// Byte classes of one 64-byte block, one bit per byte (bit k = byte k).
+    [<Struct>]
+    type private Classes =
+        {
+            quote: uint64
+            backslash: uint64
+            space: uint64
+            operator: uint64 // { } [ ] : ,
+            slash: uint64
+            control: uint64 // < 0x20
+        }
+
+    type private Bits =
+        /// Bit weights 1, 2, 4 .. 128 for each half of a vector, used to pack compare results on ARM.
+        static member val private Weights =
+            Vector128.Create(1uy, 2uy, 4uy, 8uy, 16uy, 32uy, 64uy, 128uy, 1uy, 2uy, 4uy, 8uy, 16uy, 32uy, 64uy, 128uy)
+
+        /// Pack four 16-byte compare results (each byte 0x00 or 0xFF) into 64 bits. On ARM this is simdjson's
+        /// weight-and-pairwise-add, since NEON has no single-instruction movemask.
+        static member Pack(a: Vector128<byte>, b: Vector128<byte>, c: Vector128<byte>, d: Vector128<byte>) : uint64 =
+            if AdvSimd.Arm64.IsSupported then
+                let w = Bits.Weights
+                let ab = AdvSimd.Arm64.AddPairwise(a &&& w, b &&& w)
+                let cd = AdvSimd.Arm64.AddPairwise(c &&& w, d &&& w)
+                let abcd = AdvSimd.Arm64.AddPairwise(ab, cd)
+                AdvSimd.Arm64.AddPairwise(abcd, abcd).AsUInt64().ToScalar()
+            else
+                uint64 (a.ExtractMostSignificantBits())
+                ||| (uint64 (b.ExtractMostSignificantBits()) <<< 16)
+                ||| (uint64 (c.ExtractMostSignificantBits()) <<< 32)
+                ||| (uint64 (d.ExtractMostSignificantBits()) <<< 48)
+
+        static member Equal(v0, v1, v2, v3, value: byte) =
+            let x = Vector128.Create value
+
+            Bits.Pack(
+                Vector128.Equals(v0, x),
+                Vector128.Equals(v1, x),
+                Vector128.Equals(v2, x),
+                Vector128.Equals(v3, x)
+            )
+
+        static member IsSpace(v: Vector128<byte>) =
+            Vector128.Equals(v, Vector128.Create ' 'B)
+            ||| Vector128.Equals(v, Vector128.Create '\n'B)
+            ||| Vector128.Equals(v, Vector128.Create '\r'B)
+            ||| Vector128.Equals(v, Vector128.Create '\t'B)
+
+        static member IsOperator(v: Vector128<byte>) =
+            // '[' | 0x20 = '{' and ']' | 0x20 = '}', so two compares find all four brackets.
+            let folded = v ||| Vector128.Create 0x20uy
+
+            Vector128.Equals(folded, Vector128.Create '{'B)
+            ||| Vector128.Equals(folded, Vector128.Create '}'B)
+            ||| Vector128.Equals(v, Vector128.Create ':'B)
+            ||| Vector128.Equals(v, Vector128.Create ','B)
+
+        static member IsControl(v: Vector128<byte>) =
+            Vector128.LessThan(v, Vector128.Create 0x20uy)
+
+        static member Classify(block: ReadOnlySpan<byte>) : Classes =
+            let v0 = Vector128.Create<byte>(block.Slice(0, 16))
+            let v1 = Vector128.Create<byte>(block.Slice(16, 16))
+            let v2 = Vector128.Create<byte>(block.Slice(32, 16))
+            let v3 = Vector128.Create<byte>(block.Slice(48, 16))
+
+            {
+                quote = Bits.Equal(v0, v1, v2, v3, '"'B)
+                backslash = Bits.Equal(v0, v1, v2, v3, '\\'B)
+                space = Bits.Pack(Bits.IsSpace v0, Bits.IsSpace v1, Bits.IsSpace v2, Bits.IsSpace v3)
+                operator = Bits.Pack(Bits.IsOperator v0, Bits.IsOperator v1, Bits.IsOperator v2, Bits.IsOperator v3)
+                slash = Bits.Equal(v0, v1, v2, v3, '/'B)
+                control = Bits.Pack(Bits.IsControl v0, Bits.IsControl v1, Bits.IsControl v2, Bits.IsControl v3)
+            }
+
+        /// Bit k = XOR of bits 0..k: turns quote positions into "inside a string" ranges.
+        static member PrefixXor(x: uint64) =
+            let x = x ^^^ (x <<< 1)
+            let x = x ^^^ (x <<< 2)
+            let x = x ^^^ (x <<< 4)
+            let x = x ^^^ (x <<< 8)
+            let x = x ^^^ (x <<< 16)
+            x ^^^ (x <<< 32)
+
+    let private evenBits = 0x5555555555555555UL
+
+    /// The simdjson approach: classify 64 bytes at a time into bitmasks, work out which bytes are inside strings
+    /// with carry-less arithmetic, and visit only the structural positions (brackets, ':', ',', quotes and the
+    /// first byte of each number/literal). Returns false when the document has comments; `walk` handles those.
+    let private walkBlocks (utf8: ReadOnlySpan<byte>) (walker: Walker) : bool =
+        let n = utf8.Length
+        let tail = Array.create 64 ' 'B
+        let mutable escapedCarry = 0UL // 1 when the next block's first byte follows an odd backslash run
+        let mutable inStringCarry = 0UL // all ones when the previous block ended inside a string
+        let mutable scalarCarry = 0UL // 1 when the previous block ended inside a number/literal
+        let mutable expect = Value
+        let mutable stringStart = -1
+        let mutable comments = false
+        let mutable blockStart = 0
+
+        let afterValue () =
+            if walker.Depth = 0 then Finished else CommaOrClose
+
+        let isDelimiter (b: byte) =
+            match b with
+            | ' 'B
+            | '\n'B
+            | '\r'B
+            | '\t'B
+            | '{'B
+            | '}'B
+            | '['B
+            | ']'B
+            | ':'B
+            | ','B
+            | '"'B
+            | '/'B -> true
+            | _ -> false
+
+        while not comments && blockStart < n do
+            let block =
+                if blockStart + 64 <= n then
+                    utf8.Slice(blockStart, 64)
+                else
+                    Array.Fill(tail, ' 'B)
+                    utf8.Slice(blockStart).CopyTo(Span tail)
+                    ReadOnlySpan tail
+
+            let c = Bits.Classify block
+
+            // Bytes preceded by an odd run of backslashes (simdjson's find_escaped).
+            let escaped =
+                if c.backslash = 0UL then
+                    let e = escapedCarry
+                    escapedCarry <- 0UL
+                    e
+                else
+                    let backslash = c.backslash &&& ~~~escapedCarry
+                    let followsEscape = (backslash <<< 1) ||| escapedCarry
+                    let oddStarts = backslash &&& ~~~evenBits &&& ~~~followsEscape
+                    let sequencesOnEven = oddStarts + backslash
+                    escapedCarry <- if sequencesOnEven < oddStarts then 1UL else 0UL
+                    (evenBits ^^^ (sequencesOnEven <<< 1)) &&& followsEscape
+
+            let quotes = c.quote &&& ~~~escaped
+            let inString = Bits.PrefixXor quotes ^^^ inStringCarry
+            inStringCarry <- uint64 (int64 inString >>> 63)
+            let outside = ~~~inString &&& ~~~quotes
+
+            if c.slash &&& outside <> 0UL then
+                comments <- true
+            else
+                let controlInString = c.control &&& inString
+
+                if controlInString <> 0UL then
+                    Scan.Fail(
+                        utf8,
+                        blockStart + BitOperations.TrailingZeroCount controlInString,
+                        "control character in string"
+                    )
+
+                let mutable escapes = escaped
+
+                while escapes <> 0UL do
+                    let at = blockStart + BitOperations.TrailingZeroCount escapes
+                    escapes <- escapes &&& (escapes - 1UL)
+
+                    let valid =
+                        at < n
+                        && match utf8.[at] with
+                           | '"'B
+                           | '\\'B
+                           | '/'B
+                           | 'b'B
+                           | 'f'B
+                           | 'n'B
+                           | 'r'B
+                           | 't'B -> true
+                           | 'u'B ->
+                               at + 4 < n
+                               && Scan.IsHex utf8.[at + 1]
+                               && Scan.IsHex utf8.[at + 2]
+                               && Scan.IsHex utf8.[at + 3]
+                               && Scan.IsHex utf8.[at + 4]
+                           | _ -> false
+
+                    if not valid then
+                        Scan.Fail(utf8, at - 1, "invalid escape sequence")
+
+                let scalar = outside &&& ~~~(c.space ||| c.operator)
+                let scalarStarts = scalar &&& ~~~((scalar <<< 1) ||| scalarCarry)
+                scalarCarry <- scalar >>> 63
+                let mutable structurals = (c.operator &&& outside) ||| quotes ||| scalarStarts
+
+                while structurals <> 0UL do
+                    let at = blockStart + BitOperations.TrailingZeroCount structurals
+                    structurals <- structurals &&& (structurals - 1UL)
+                    let b = utf8.[at]
+
+                    match b with
+                    | '"'B when stringStart < 0 ->
+                        if expect = Value || expect = ValueOrClose || expect = NameOrClose then
+                            stringStart <- at
+                        else
+                            Scan.Fail(utf8, at, Scan.Describe(utf8, at) + ", expected ',' or a closing bracket")
+                    | '"'B ->
+                        if expect = NameOrClose then
+                            let name = utf8.Slice(stringStart + 1, at - stringStart - 1)
+
+                            if name.Contains '\\'B then
+                                let decoded = Scan.Unescape(utf8.Slice(stringStart, at - stringStart + 1))
+                                walker.Property(0, ReadOnlySpan(Encoding.UTF8.GetBytes decoded), decoded)
+                            else
+                                walker.Property(stringStart + 1, name, null)
+
+                            expect <- Colon
+                        else
+                            walker.Leaf()
+                            expect <- afterValue ()
+
+                        stringStart <- -1
+                    | '{'B
+                    | '['B when expect = Value || expect = ValueOrClose ->
+                        let array = b = '['B
+                        walker.Push array
+                        expect <- if array then ValueOrClose else NameOrClose
+                    | ']'B when expect = ValueOrClose || (expect = CommaOrClose && walker.InArray) ->
+                        walker.Pop()
+                        expect <- afterValue ()
+                    | '}'B when expect = NameOrClose || (expect = CommaOrClose && not walker.InArray) ->
+                        walker.Pop()
+                        expect <- afterValue ()
+                    | ':'B when expect = Colon -> expect <- Value
+                    | ','B when expect = CommaOrClose -> expect <- if walker.InArray then ValueOrClose else NameOrClose
+                    | _ when
+                        (expect = Value || expect = ValueOrClose)
+                        && (b = 't'B || b = 'f'B || b = 'n'B || b = '-'B || (b >= '0'B && b <= '9'B))
+                        ->
+                        let mutable i = at
+
+                        match b with
+                        | 't'B -> Scan.Literal(utf8, &i, "true"B)
+                        | 'f'B -> Scan.Literal(utf8, &i, "false"B)
+                        | 'n'B -> Scan.Literal(utf8, &i, "null"B)
+                        | _ -> Scan.Number(utf8, &i)
+
+                        if i < n && not (isDelimiter utf8.[i]) then
+                            Scan.Fail(utf8, i, Scan.Describe(utf8, i))
+
+                        walker.Leaf()
+                        expect <- afterValue ()
+                    | _ ->
+                        let hint =
+                            match expect with
+                            | NameOrClose -> ", expected a property name"
+                            | Colon -> ", expected ':'"
+                            | CommaOrClose -> ", expected ',' or a closing bracket"
+                            | Finished -> " after the end of the document"
+                            | _ -> ""
+
+                        Scan.Fail(utf8, at, Scan.Describe(utf8, at) + hint)
+
+                blockStart <- blockStart + 64
+
+        if comments then
+            false
+        else
+            if inStringCarry <> 0UL then
+                Scan.Fail(utf8, stringStart, "unterminated string")
+
+            if expect <> Finished then
+                Scan.Fail(utf8, n, "unexpected end of input")
+
+            true
+
     /// Read every key of a UTF-8 JSON document in one pass. Array elements share their parent's path; empty
     /// objects/arrays still define a key. Invalid JSON comes back as an error message, not an exception.
     let parse (utf8: ReadOnlyMemory<byte>) : Result<KeySet, string> =
-        let walker = Walker(utf8.Length)
-
         try
-            walk utf8.Span walker
+            let walker =
+                let blocks = Walker(utf8.Length)
+
+                if walkBlocks utf8.Span blocks then
+                    blocks
+                else
+                    // Comments: the byte-by-byte scanner skips them.
+                    let bytes = Walker(utf8.Length)
+                    walk utf8.Span bytes
+                    bytes
 
             Ok
                 {
